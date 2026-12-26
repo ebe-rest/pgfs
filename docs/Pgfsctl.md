@@ -351,3 +351,8 @@ pgfsctl prune --forget-tombstone <mount_id> --apply  # remove a gravestone that 
 | 2 | **Wrong usage** (nothing is done): an unknown option / a mount option / an extra argument / an option without its value / no subcommand or an unknown one / `config` without a verb, with an unknown verb or with missing arguments / an invalid combination for `prune` or a `--mounts-older-than` below the lower bound. **Up to v0.2.2 only `prune` exited 2 and the others 1 (an unknown option exited 0)** |
 
 For the 0 / 1 of `prune --check`, see [the `prune` section](#prune---cleaning-up-what-an-abnormal-exit-left-behind).
+
+**When the database cannot be reached, every subcommand exits 1** (v0.2.3 onwards). Up to v0.2.2 `status` read it as "the
+mounts table does not exist yet" and `config list` / `config get` as "the defaults", and they exited 0, so monitoring
+could not use the exit code of `status` to tell whether it was alive. An FS that merely lacks the table or the schema (one
+made before mounts was added, for example) still exits 0, and `status --json` returns `table_present: false`.

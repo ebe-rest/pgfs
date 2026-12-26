@@ -51,8 +51,11 @@ public sealed class StatusAdmin
 		List<dynamic> rows;
 		try {
 			rows = Pg.Query<dynamic>(this.connectionString, sql).ToList();
-		} catch (System.Exception ex) {
-			Logger.Warning("status: cannot read the mounts registry (the table may not exist yet): ", ex.Message);
+		} catch (Npgsql.PostgresException ex) when (ex.SqlState == Npgsql.PostgresErrorCodes.UndefinedTable || ex.SqlState == Npgsql.PostgresErrorCodes.InvalidSchemaName) {
+			// Only a missing table (or schema) is read as "not created yet". A failed connection and the like are
+			// thrown on, so that pgfsctl status exits 1 (every exception used to be swallowed here and the exit code
+			// was 0; v0.2.3).
+			Logger.Warning("status: there is no mounts registry (the table has not been created): ", ex.Message);
 			return new MountsStatus { TablePresent = false, Mounts = new List<MountInfo>() };
 		}
 		var list = new List<MountInfo>();

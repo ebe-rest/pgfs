@@ -35,6 +35,9 @@ authoritative for how things came about).
 
 ### Fixed
 
+- **`pgfsctl status` / `config list` / `config get` exited 0 even when they could not reach the database.** They now
+  exit 1. `status` read a failed connection as "the mounts table does not exist yet" and `config` as "the defaults". An
+  FS that merely lacks the table or the schema still exits 0.
 - **`pgfsctl` ignored unknown options and carried out something other than what was meant, as a success.** For example,
   `pgfsctl config set audit.enabled true --bogus` **rewrote the value** and exited 0 up to v0.2.2, and
   `prune --forget-tombstone X --apply` given to a `pgfsctl` of v0.2.1 or before ran the ordinary `prune --apply`

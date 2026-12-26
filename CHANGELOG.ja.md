@@ -29,6 +29,7 @@
 
 ### 修正
 
+- **`pgfsctl status` / `config list` / `config get` が、DB に繋がらなくても exit 0 で終わっていた**のを直した (exit 1)。`status` は接続失敗を「mounts テーブル未作成」、`config` は「既定値」と読み替えていた。テーブルやスキーマが無いだけの FS は従来どおり exit 0。
 - **`pgfsctl` が未知のオプションを無視して、意図と違う操作を成功として実行していた**のを直した。
   例: `pgfsctl config set audit.enabled true --bogus` は v0.2.2 まで**値を書き換えて** exit 0、
   v0.2.1 以前の `pgfsctl` に `prune --forget-tombstone X --apply` を渡すと墓標でなく通常の `prune --apply` が走っていた。

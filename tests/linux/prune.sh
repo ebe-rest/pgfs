@@ -231,6 +231,26 @@ test_prune_rejects_unknown_options() {
 	pass
 }
 
+test_ctl_exit1_when_db_unreachable() {
+	# ★ **When the database cannot be reached, status / config list / config get exit 1** (v0.2.3).
+	#   Up to v0.2.2 status read it as "the mounts table does not exist yet" and config as "the defaults", and exited 0
+	#   (monitoring could not tell whether it was alive).
+	#   An FS that merely lacks the table or the schema still exits 0 (status has table_present=false).
+	local bad="Host=127.0.0.1;Port=1;Database=x;Username=x;Timeout=2" rc args
+	for args in "status" "status --json" "config list" "config get logging.level"; do
+		# shellcheck disable=SC2086
+		"$BIN/pgfsctl" $args -c "$bad" >/dev/null 2>&1; rc=$?
+		if [ "$rc" != "1" ]; then fail "pgfsctl $args (an unreachable target) exits $rc (expected 1)"; return; fi
+		# shellcheck disable=SC2086
+		"$BIN/pgfsctl" $args -c "$CONN" -s "pgfs_no_such_schema" >/dev/null 2>&1; rc=$?
+		if [ "$rc" != "0" ]; then fail "pgfsctl $args (no such schema) exits $rc (expected 0)"; return; fi
+	done
+	if ! "$BIN/pgfsctl" status --json -c "$CONN" -s "pgfs_no_such_schema" 2>/dev/null | grep -q '"table_present": false'; then
+		fail "status --json without the schema has no table_present: false"; return
+	fi
+	pass
+}
+
 test_status_folds_old_rows() {
 	# ★ **status folds rows whose heartbeat is at least 10 minutes old (except tombstones) out of the list and
 	#   Layer 3** (v0.2.2). Tombstones are shown. When there is something to clean up, a one-line summary
@@ -653,6 +673,7 @@ run test_mount_start_reaps_same_host_dead_rows
 run test_prune_treats_same_host_dead_row_as_stale
 run test_prune_check_exit_code
 run test_prune_rejects_unknown_options
+run test_ctl_exit1_when_db_unreachable
 run test_status_folds_old_rows
 run test_forget_tombstone_by_id
 run test_forget_tombstone_refuses_non_tombstone

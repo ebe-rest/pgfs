@@ -277,3 +277,5 @@ pgfsctl prune --forget-tombstone <mount_id> --apply  # 確認した墓標を消�
 | 2 | **使い方の誤り** (何もしない): 未知のオプション / mount 用のオプション / 余った引数 / オプションの値欠け / サブコマンド無し・未知のサブコマンド / `config` の verb 無し・未知の verb・引数不足 / `prune` の組み合わせ不正・`--mounts-older-than` の下限割れ。**v0.2.2 までは `prune` だけが 2 で、他は 1 (未知のオプションは exit 0)** |
 
 `prune --check` の 0 / 1 は [§prune](#prune--異常終了が残したものの掃除-追加) を参照。
+
+**DB に繋がらないときは、どのサブコマンドも exit 1** (v0.2.3〜)。v0.2.2 までは `status` が「mounts テーブル未作成」、`config list` / `config get` が「既定値」と読み替えて exit 0 だったので、監視で `status` の終了コードを死活に使えなかった。テーブルやスキーマが無いだけの FS (mounts を足す前に作った FS など) は従来どおり exit 0 で、`status --json` は `table_present: false` を返す。

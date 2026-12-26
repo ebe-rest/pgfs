@@ -149,6 +149,10 @@ public sealed class ConfigAdmin
 	}
 
 	private Dictionary<string, string> LoadDbRaw() {
+		// Throw when there is no connection, so that pgfsctl config list / get exits 1 (it used to print the defaults
+		// and exit 0; v0.2.3). On an FS without the settings table, LoadAll below still returns nothing and the
+		// defaults are read, as before.
+		Pg.Query<int>(this.connectionString, "SELECT 1").ToList();
 		var dict = new Dictionary<string, string>();
 		try {
 			foreach (var kv in this.store.LoadAll(Schema.AllFields)) {
