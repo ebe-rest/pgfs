@@ -352,7 +352,7 @@ tests\linux\run.cmd concurrent     # 並行アクセス 3 テスト
 | 変数 | 既定 |
 |---|---|
 | `REMOTE` | `linux_client` |
-| `REMOTE_REPO` | `~/project/pgfs_cs` (実値はホスト個別) |
+| `REMOTE_REPO` | `~/project/pgfs` (実値はホスト個別) |
 | `MOUNT_POINT` | `~/mnt/pgfs` (同上) |
 
 例:
@@ -370,11 +370,11 @@ CLI パラメータと環境変数の両方で設定可能 (優先順位: **CLI 
 | パラメータ | 環境変数 | 既定 | 用途 |
 |---|---|---|---|
 | `-Remote` | `REMOTE` | `linux_client` | SSH 接続先 |
-| `-RemoteRepo` | `REMOTE_REPO` | `~/project/pgfs_cs` (実値はホスト個別) | リモート側リポジトリパス |
+| `-RemoteRepo` | `REMOTE_REPO` | `~/project/pgfs` (実値はホスト個別) | リモート側リポジトリパス |
 | `-MountBinary` | `REMOTE_MOUNT_BINARY` | `${RemoteRepo}/bin/Publish/mount.pgfs` | mount.pgfs バイナリパス |
 | `-MountPoint` | `MOUNT_POINT` | `~/mnt/pgfs` (実値はホスト個別) | マウントポイント |
 | `-SettingFile` | `REMOTE_SETTING_FILE` | `~/pgfs.toml` (実値はホスト個別) | 設定ファイルパス |
-| `-DotnetPath` | `REMOTE_DOTNET` | `~/dotnet/10.0.300/dotnet` (実値はホスト個別) | dotnet バイナリ |
+| `-DotnetPath` | `REMOTE_DOTNET` | `~/dotnet/10.0.405/dotnet` (実値はホスト個別) | dotnet バイナリ |
 | `-Filter` (位置 0) | - | (なし) | テスト名フィルタ |
 | `-NoSync` | - | - | rsync スキップ |
 | `-NoBuild` | - | - | publish スキップ |

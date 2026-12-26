@@ -55,7 +55,7 @@ All are overridable via `${VAR:-default}`.
 | Variable | Default | Purpose |
 |---|---|---|
 | `PGFS_DOCKER_PG_IMAGE` | `postgres:17` | coord's PG image |
-| `PGFS_DOCKER_SDK_IMAGE` | `mcr.microsoft.com/dotnet/sdk:10.0` | the build stage's SDK image |
+| `PGFS_DOCKER_SDK_IMAGE` | `mcr.microsoft.com/dotnet/sdk:10.0` | the build stage's SDK image (`global.json` in the root requires a 10.0.4xx from 10.0.405 on; a stale local `sdk:10.0` fails, so `docker pull` it again) |
 | `SUPER_USER` / `SUPER_PASSWORD` | `postgres` / `postgres` | superuser (mkfs creates the DB/role) |
 | `PGFS_USER` / `PGFS_PASSWORD` / `PGFS_DB` | `pgfs` | pgfs role / DB |
 | `PGFS_SCHEMA` | `pgfs` | schema (the fallback test looks up `pgfs.pgfs_inode`) |

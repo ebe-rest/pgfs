@@ -16,10 +16,10 @@
 #
 # Defaults can be overridden by environment variables (CLI arg > env var > default):
 #   REMOTE                SSH target                       (default linux_client / shared with run.cmd)
-#   REMOTE_REPO           remote repository path           (default ~/project/pgfs_cs / shared with run.cmd)
+#   REMOTE_REPO           remote repository path           (default ~/project/pgfs / shared with run.cmd)
 #   MOUNT_POINT           mount point                      (default ~/mnt/pgfs / shared with run.cmd)
 #   REMOTE_SETTING_FILE   remote pgfs.toml path            (default ~/pgfs.toml)
-#   REMOTE_DOTNET         remote dotnet binary             (default ~/dotnet/10.0.300/dotnet)
+#   REMOTE_DOTNET         remote dotnet binary             (default ~/dotnet/10.0.405/dotnet)
 #   REMOTE_MOUNT_BINARY   mount.pgfs binary path           (default ${REMOTE_REPO}/bin/Publish/mount.pgfs)
 
 [CmdletBinding()]
@@ -28,11 +28,11 @@ param(
 	[string]$Filter = "",
 
 	[string]$Remote      = $(if ($env:REMOTE)              { $env:REMOTE }              else { "linux_client" }),
-	[string]$RemoteRepo  = $(if ($env:REMOTE_REPO)         { $env:REMOTE_REPO }         else { "~/project/pgfs_cs" }),
+	[string]$RemoteRepo  = $(if ($env:REMOTE_REPO)         { $env:REMOTE_REPO }         else { "~/project/pgfs" }),
 	[string]$MountBinary = $(if ($env:REMOTE_MOUNT_BINARY) { $env:REMOTE_MOUNT_BINARY } else { "" }),
 	[string]$MountPoint  = $(if ($env:MOUNT_POINT)         { $env:MOUNT_POINT }         else { "~/mnt/pgfs" }),
 	[string]$SettingFile = $(if ($env:REMOTE_SETTING_FILE) { $env:REMOTE_SETTING_FILE } else { "~/pgfs.toml" }),
-	[string]$DotnetPath  = $(if ($env:REMOTE_DOTNET)       { $env:REMOTE_DOTNET }       else { "~/dotnet/10.0.300/dotnet" }),
+	[string]$DotnetPath  = $(if ($env:REMOTE_DOTNET)       { $env:REMOTE_DOTNET }       else { "~/dotnet/10.0.405/dotnet" }),
 
 	[switch]$NoSync,
 	[switch]$NoBuild,

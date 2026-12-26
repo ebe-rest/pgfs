@@ -57,7 +57,7 @@ PGFS_PASSWORD="${PGFS_PASSWORD:-pgfs}"
 PGFS_DB="${PGFS_DB:-pgfs}"
 LOG="${PGFS_TEST_LOG:-/tmp/citus_statfs.log}"
 
-MKFS_BIN="${MKFS_BIN:-$HOME/project/pgfs_cs/bin/Publish/mkfs.pgfs}"
+MKFS_BIN="${MKFS_BIN:-$HOME/project/pgfs/bin/Publish/mkfs.pgfs}"
 
 COORD_CONN="Host=localhost;Port=$COORD_PORT;Username=$PGFS_USER;Password=$PGFS_PASSWORD;Database=$PGFS_DB;SSL Mode=Disable"
 SUPER_CONN="Host=localhost;Port=$COORD_PORT;Username=$SUPER_USER;Password=$SUPER_PASSWORD;Database=postgres;SSL Mode=Disable"

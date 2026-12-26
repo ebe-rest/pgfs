@@ -13,11 +13,11 @@ REM   - mount.pgfs is mounted at %MOUNT_POINT% (in another terminal)
 REM
 REM Overridable via environment variables:
 REM   REMOTE       SSH target (default: linux_client)
-REM   REMOTE_REPO  remote repository path (default: ~/project/pgfs_cs)
+REM   REMOTE_REPO  remote repository path (default: ~/project/pgfs)
 REM   MOUNT_POINT  mount point (default: ~/mnt/pgfs)
 
 if "%REMOTE%"=="" set REMOTE=linux_client
-if "%REMOTE_REPO%"=="" set REMOTE_REPO=~/project/pgfs_cs
+if "%REMOTE_REPO%"=="" set REMOTE_REPO=~/project/pgfs
 if "%MOUNT_POINT%"=="" set MOUNT_POINT=~/mnt/pgfs
 
 set FILTER=%1

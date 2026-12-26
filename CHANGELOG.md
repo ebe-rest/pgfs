@@ -32,6 +32,8 @@ authoritative for how things came about).
   argument errors of `config` / `status` / the choice of subcommand (no subcommand, an unknown one, `config` without a
   verb, with an unknown verb or with missing arguments) exited 1. An unknown key, a refused `config set` and a failed
   connection still exit 1.
+- **Building requires the .NET 10 SDK 10.0.4xx (10.0.405 or later)**, pinned by `global.json`. The released binaries bundle
+  the runtime, so nothing changes for those who only run them.
 
 ### Fixed
 

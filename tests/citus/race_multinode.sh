@@ -41,8 +41,8 @@ PGFS_PASSWORD="${PGFS_PASSWORD:-pgfs}"
 PGFS_DB="${PGFS_DB:-pgfs}"
 LOG="${PGFS_TEST_LOG:-/tmp/citus_race_multinode.log}"
 
-MKFS_BIN="${MKFS_BIN:-$HOME/project/pgfs_cs/bin/Publish/mkfs.pgfs}"
-MOUNT_BIN="${MOUNT_BIN:-$HOME/project/pgfs_cs/bin/Publish/mount.pgfs}"
+MKFS_BIN="${MKFS_BIN:-$HOME/project/pgfs/bin/Publish/mkfs.pgfs}"
+MOUNT_BIN="${MOUNT_BIN:-$HOME/project/pgfs/bin/Publish/mount.pgfs}"
 
 MOUNT1="${MOUNT1:-/tmp/pgfs1}"
 MOUNT2="${MOUNT2:-/tmp/pgfs2}"

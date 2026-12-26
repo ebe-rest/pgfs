@@ -45,7 +45,7 @@
 
 ## 必要なもの
 
-- **.NET 10 SDK** 以降（[ダウンロード](https://dotnet.microsoft.com/download)）
+- **.NET 10 SDK 10.0.405 以上の 10.0.4xx**（リポジトリの `global.json` で固定。ほかの版だけではビルドできない・[ダウンロード](https://dotnet.microsoft.com/download)）
 - **PostgreSQL 17** （データベース側）
 - **Linux**: libfuse3 (`fuse3` 等) ※Mount を使う場合のみ。`mount.pgfs` が実行時に `libfuse3.so.3` を dlopen する (同梱しない)
 - **Windows**: [Dokan 2.x](https://github.com/dokan-dev/dokany/releases) ※Assign プロジェクトを使う場合のみ

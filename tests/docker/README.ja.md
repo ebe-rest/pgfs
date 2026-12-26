@@ -52,7 +52,7 @@ docker compose -p pgfs-e2e down -v       # 掃除
 | 変数 | 既定 | 用途 |
 |---|---|---|
 | `PGFS_DOCKER_PG_IMAGE` | `postgres:17` | coord の PG イメージ |
-| `PGFS_DOCKER_SDK_IMAGE` | `mcr.microsoft.com/dotnet/sdk:10.0` | build stage の SDK イメージ |
+| `PGFS_DOCKER_SDK_IMAGE` | `mcr.microsoft.com/dotnet/sdk:10.0` | build stage の SDK イメージ (ルートの `global.json` により 10.0.405 以上の 10.0.4xx が要る。手元の `sdk:10.0` が古いと失敗するので `docker pull` し直す) |
 | `SUPER_USER` / `SUPER_PASSWORD` | `postgres` / `postgres` | スーパーユーザー (mkfs の DB/ロール作成) |
 | `PGFS_USER` / `PGFS_PASSWORD` / `PGFS_DB` | `pgfs` | pgfs ロール / DB |
 | `PGFS_SCHEMA` | `pgfs` | スキーマ (fallback テストが `pgfs.pgfs_inode` を引く) |

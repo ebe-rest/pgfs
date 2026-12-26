@@ -356,7 +356,7 @@ tests\linux\run.cmd concurrent     # 3 concurrency tests
 | Variable | Default |
 |---|---|
 | `REMOTE` | `linux_client` |
-| `REMOTE_REPO` | `~/project/pgfs_cs` (host-specific) |
+| `REMOTE_REPO` | `~/project/pgfs` (host-specific) |
 | `MOUNT_POINT` | `~/mnt/pgfs` (host-specific) |
 
 Example:
@@ -374,11 +374,11 @@ Configurable via both CLI parameters and environment variables (precedence: **CL
 | Parameter | Env var | Default | Purpose |
 |---|---|---|---|
 | `-Remote` | `REMOTE` | `linux_client` | SSH target |
-| `-RemoteRepo` | `REMOTE_REPO` | `~/project/pgfs_cs` | remote repository path |
+| `-RemoteRepo` | `REMOTE_REPO` | `~/project/pgfs` | remote repository path |
 | `-MountBinary` | `REMOTE_MOUNT_BINARY` | `${RemoteRepo}/bin/Publish/mount.pgfs` | mount.pgfs binary path |
 | `-MountPoint` | `MOUNT_POINT` | `~/mnt/pgfs` | mount point |
 | `-SettingFile` | `REMOTE_SETTING_FILE` | `~/pgfs.toml` | settings file path |
-| `-DotnetPath` | `REMOTE_DOTNET` | `~/dotnet/10.0.300/dotnet` | dotnet binary |
+| `-DotnetPath` | `REMOTE_DOTNET` | `~/dotnet/10.0.405/dotnet` | dotnet binary |
 | `-Filter` (pos 0) | - | (none) | test-name filter |
 | `-NoSync` | - | - | skip rsync |
 | `-NoBuild` | - | - | skip publish |

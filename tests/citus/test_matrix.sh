@@ -41,7 +41,7 @@ PGFS_DB="${PGFS_DB:-pgfs}"
 LOG="${PGFS_TEST_LOG:-/tmp/citus_test_matrix.log}"
 
 # mkfs binary on this Linux box (assumes already built via dotnet publish from Windows side)
-MKFS_BIN="${MKFS_BIN:-$HOME/project/pgfs_cs/bin/Publish/mkfs.pgfs}"
+MKFS_BIN="${MKFS_BIN:-$HOME/project/pgfs/bin/Publish/mkfs.pgfs}"
 
 # Connection strings used for mkfs CLI.
 # Note: all containers run with --network host, and each PG listens on a unique host port via -c port=NNN.

@@ -326,6 +326,8 @@ dotnet publish src/mkfs/Mkfs.csproj -c Release
 dotnet publish pgfs.sln -c Release
 ```
 
-**The .NET 10 SDK is required** (the `extension` syntax and so on are used).
+**The .NET 10 SDK is required** (the `extension` syntax and so on are used). The version is pinned to **10.0.4xx from
+10.0.405 on** by [global.json](../global.json) in the root (`rollForward: latestPatch`: a 10.0.4xx is chosen even when the
+.NET 11 SDK is installed, and the build stops where there is no 10.0.4xx).
 
 ---

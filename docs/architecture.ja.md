@@ -183,6 +183,6 @@ dotnet publish src/mkfs/Mkfs.csproj -c Release
 dotnet publish pgfs.sln -c Release
 ```
 
-**.NET 10 SDK 必須**（`extension` 構文等を使用）。
+**.NET 10 SDK 必須**（`extension` 構文等を使用）。版はルートの [global.json](../global.json) で **10.0.405 以上の 10.0.4xx** に固定してある（`rollForward: latestPatch`。.NET 11 の SDK が入っていても 10.0.4xx が選ばれ、10.0.4xx が無い環境ではビルドが止まる）。
 
 ---

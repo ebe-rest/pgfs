@@ -63,7 +63,7 @@ goal is to offer the same behaviour on Linux, macOS and Windows.
 
 ## What you need
 
-- **The .NET 10 SDK** or later ([download](https://dotnet.microsoft.com/download))
+- **The .NET 10 SDK, 10.0.4xx from 10.0.405 on** (pinned by `global.json` in the repository; it does not build with only another version installed) ([download](https://dotnet.microsoft.com/download))
 - **PostgreSQL 17** (on the database side)
 - **Linux**: libfuse3 (`fuse3` or your distribution's equivalent), only if you use Mount. `mount.pgfs` `dlopen`s
   `libfuse3.so.3` at runtime (it is not bundled)
