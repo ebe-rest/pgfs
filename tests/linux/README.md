@@ -17,6 +17,7 @@ End-to-end tests that exercise the implemented features ([docs/Mount.md](../../d
 | [prune.sh](prune.sh) | **Dedicated to `pgfsctl prune`** (19 tests, including the checks of the exit codes of `pgfsctl`). Cleaning up what an abnormal exit left behind. **psql is required** (to make the artificial leftovers). It mounts and remounts on its own and also makes a real `.fuse_hidden` leftover with `kill -9` |
 | [handles.sh](handles.sh) | **Dedicated to handle leaks** (**11 tests**). It reads the `handles` line of `pgfsctl status` and confirms that every borrowed handle comes back. **psql is required** (to fire a ping that makes a snapshot be written). It mounts and remounts on its own |
 | [crossclient.sh](crossclient.sh) | **Dedicated to cross-client** (**19 tests**). Mounts the same DB-FS **twice** and looks at visibility (the Linux version of Windows's [crossclient.ps1](../windows/crossclient.ps1)). It establishes both mounts itself |
+| [chunkdelete.sh](chunkdelete.sh) | **Dedicated to removing large files** (3 tests). Confirms that unlinking and truncating do not fail on the command timeout of a single statement. **It puts a trigger that slows down DELETE on data_chunk for the duration of the test only** (and takes it off at the end). It mounts on its own (`MOUNT_ROOT` must be free). **psql is required** |
 | [notify.sh](notify.sh) | **Dedicated to the re-LISTEN** (1 test). Confirms that LISTEN comes back once the database can be reached, however many attempts failed. **It runs mkfs on a database of its own (`pgfs_notify_test`) and DROPs it at the start and at the end.** The connecting role must be a superuser and connect without a password. **psql is required** |
 | [negcache.sh](negcache.sh) | **Dedicated to the negative lookup cache** (7 tests). The visibility contract of `mount.negative_cache_ttl_ms`. It mounts and remounts on its own, and a direct psql INSERT stands in for the other client |
 | [run.cmd](run.cmd) | Runs **only** the tests (assuming it is already mounted) |
@@ -56,7 +57,7 @@ resolved from `bash tests/linux/*.sh`. **What happens then differs per suite**, 
 
 | Suite | When `psql` cannot be resolved |
 |---|---|
-| `prune.sh` / `handles.sh` / `negcache.sh` / `notify.sh` | **`exit 2` at the prerequisite check** (not a single test runs. It does not quietly go green) |
+| `prune.sh` / `handles.sh` / `negcache.sh` / `notify.sh` / `chunkdelete.sh` | **`exit 2` at the prerequisite check** (not a single test runs. It does not quietly go green) |
 | `wbmeta.sh` | **There is no prerequisite check.** It does run, but **the database-side checks fall to `skip` individually** - it looks green overall while only the FS side has been checked |
 | `e2e.sh` / `writeback.sh` / `crossclient.sh` / `startup.sh` | They do not use `psql` (`startup.sh` skips only the one fallback test) |
 

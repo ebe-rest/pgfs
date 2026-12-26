@@ -205,6 +205,9 @@ The concrete cases are to be gathered into thin wrappers such as a future `Api.S
 - `PruneAdmin.cs`: **cleaning up what an abnormal exit left behind** (the substance of `pgfsctl prune`). It
   removes the old rows of `{prefix}mounts`, the orphan data and libfuse's `.fuse_hidden*`, **with a different
   liveness decision per kind**. The specification is in [Pgfsctl.md, prune](Pgfsctl.md).
+- `ChunkDelete.cs`: removes the rows of `{prefix}data_chunk` **in ranges of 32 `chunk_index`**. The unlink, the
+  truncation and the orphan data of `prune` go through it. Removing everything in one statement passes the command
+  timeout on a large file and is cancelled (v0.2.3).
 - `ConfigAdmin` (Config) / `StatusAdmin` (Api): the administration logic shared by pgfsctl and the GUI. The
   mount registration, the 30-second heartbeat and the snapshot of the effective settings and the statistics are
   Api's responsibility.

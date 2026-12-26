@@ -334,7 +334,10 @@ public sealed class PruneAdmin
 		var targets = new HashSet<long>(report.OrphanDataIds);
 		foreach (var id in after.OrphanDataIds) { targets.Add(id); }
 		foreach (var dataId in targets) {
-			Pg.Execute(this.connectionString, $"DELETE FROM {this.QualifiedTable("data_chunk")} WHERE data_id = @id", new { id = dataId });
+			// Removed range by range (so that a statement does not pass the command timeout on a large orphan; v0.2.3).
+			using (var conn = Pg.OpenConnection(this.connectionString)) {
+				ChunkDelete.DeleteAfter(conn, null, this.QualifiedTable("data_chunk"), dataId, -1);
+			}
 			result.OrphanDataDeleted += Pg.Execute(this.connectionString, $"DELETE FROM {this.QualifiedTable("data")} WHERE id = @id", new { id = dataId });
 		}
 		return result;

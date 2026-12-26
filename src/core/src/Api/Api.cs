@@ -3480,13 +3480,8 @@ public partial class Api : System.IDisposable
 		var lastChunkLength = (int)(newLength - (long)lastChunkIndex * chunkSize);
 
 		// Delete every chunk beyond the new end (the payload length that disappears is subtracted from the occupied bytes).
-		var deletedLengths = conn.Query<long>(
-			$@"DELETE FROM {this.QualifiedTable("data_chunk")}
-			   WHERE data_id = @data_id AND chunk_index > @last
-			   RETURNING length(payload)",
-			new { data_id = dataId, last = lastChunkIndex },
-			tx
-		).ToList();
+		// Removed range by range (truncating a large file to something small makes a single statement too long; v0.2.3).
+		var deletedLengths = ChunkDelete.DeleteAfter(conn, tx, this.QualifiedTable("data_chunk"), dataId, lastChunkIndex);
 		if (Logger.IsTraceEnabled) { Logger.Trace("DELETE data_chunk data_id:", dataId, " chunk_index>", lastChunkIndex, " rows:", deletedLengths.Count); }
 		var occupiedDelta = -deletedLengths.Sum();
 
@@ -4048,11 +4043,8 @@ public partial class Api : System.IDisposable
 	}
 
 	private void DropAllChunks(Npgsql.NpgsqlConnection conn, Npgsql.NpgsqlTransaction tx, long dataId) {
-		var rows = conn.Execute(
-			$"DELETE FROM {this.QualifiedTable("data_chunk")} WHERE data_id = @data_id",
-			new { data_id = dataId },
-			tx
-		);
+		// Removed range by range (removing everything in one statement hits the command timeout on a large file; v0.2.3).
+		var rows = ChunkDelete.DeleteAfter(conn, tx, this.QualifiedTable("data_chunk"), dataId, -1).Count;
 		if (Logger.IsTraceEnabled) { Logger.Trace("DELETE data_chunk data_id:", dataId, " rows:", rows); }
 	}
 

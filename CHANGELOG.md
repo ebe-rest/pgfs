@@ -35,6 +35,11 @@ authoritative for how things came about).
 
 ### Fixed
 
+- **Unlinking or truncating a large file failed with an I/O error on a slow disk and left the file behind.** A single
+  `DELETE` removed every chunk, so the time of the statement grew with the size of the file, passed the command timeout
+  of Npgsql (30 seconds by default) and was cancelled (reproduced by removing 1 GiB on a USB disk). The chunks are now
+  removed in ranges of 32 `chunk_index`. It is still one transaction, so a failure half way never shows a half-removed
+  file. If you added `Command Timeout` to the connection string as a workaround, you can take it out.
 - **After a single failed attempt to re-establish LISTEN, change notifications from the other mounts and control messages
   (the live effect of `pgfsctl config set`) no longer arrived until a remount.** When the connection was cut, by a restart
   of PostgreSQL for example, and an attempt was made while the database could not be reached yet, the receive loop
