@@ -17,6 +17,10 @@ This file records the changes **per release tag**. The granularity is "a differe
 internal refactors are not listed as a rule ([docs/history.md](docs/history.md) and the design documents are
 authoritative for how things came about).
 
+## [Unreleased] v0.2.3
+
+(Nothing yet)
+
 ## [v0.2.2] - 2026-10-04
 
 ### ⚠ Changes that require a migration
