@@ -35,6 +35,11 @@ authoritative for how things came about).
 
 ### Fixed
 
+- **After a single failed attempt to re-establish LISTEN, change notifications from the other mounts and control messages
+  (the live effect of `pgfsctl config set`) no longer arrived until a remount.** When the connection was cut, by a restart
+  of PostgreSQL for example, and an attempt was made while the database could not be reached yet, the receive loop
+  quietly ended (only `connected=no` in `pgfsctl status` showed it). It now keeps trying until it is stopped (doubling
+  from 2 seconds, up to 60). **While no notification arrived, the receiver could return a stale cache.**
 - **`pgfsctl status` / `config list` / `config get` exited 0 even when they could not reach the database.** They now
   exit 1. `status` read a failed connection as "the mounts table does not exist yet" and `config` as "the defaults". An
   FS that merely lacks the table or the schema still exits 0.

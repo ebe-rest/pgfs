@@ -172,12 +172,22 @@ public sealed class NotifyChannel : IDisposable
 	/// On disconnect it reconnects and re-LISTENs.
 	/// </summary>
 	private async Task RunWaitLoopAsync(CancellationToken ct) {
+		// How many re-LISTENs have failed in a row (used for the wait and for thinning out the log).
+		var failures = 0;
 		while (!ct.IsCancellationRequested) {
-			try {
-				var conn = this.listenConn;
-				if (conn == null) {
-					break;
+			var conn = this.listenConn;
+			if (conn == null) {
+				// No connection = it was cut, or the previous re-LISTEN failed. **Keep retrying until stopped.**
+				// This used to break here, so a single failed re-LISTEN quietly ended the receive loop and no
+				// notification arrived until a remount (v0.2.3).
+				if (await this.TryReconnectAsync(failures, ct)) {
+					failures = 0;
+					continue;
 				}
+				failures++;
+				continue;
+			}
+			try {
 				while (!ct.IsCancellationRequested) {
 					await conn.WaitAsync(ct);
 				}
@@ -185,35 +195,79 @@ public sealed class NotifyChannel : IDisposable
 				break;
 			} catch (System.Exception ex) {
 				Logger.Warning("NotifyChannel: error in the wait loop (reconnecting): ", ex.Message);
-				// reconnect if the connection died
-				try {
-					if (this.listenConn != null) {
-						this.listenConn.Notification -= this.OnNotification;
-						try { await this.listenConn.DisposeAsync(); } catch { }
-						this.listenConn = null;
-					}
-					await Task.Delay(TimeSpan.FromSeconds(2), ct);
-					if (ct.IsCancellationRequested) {
-						break;
-					}
-					var newConn = new NpgsqlConnection(this.connectionString);
-					await newConn.OpenAsync(ct);
-					newConn.Notification += this.OnNotification;
-					using (var cmd = newConn.CreateCommand()) {
-						cmd.CommandText = $"LISTEN {Pg.QuoteIdentifier(this.channelName)}";
-						await cmd.ExecuteNonQueryAsync(ct);
-					}
-					this.listenConn = newConn;
-					Logger.Information("NotifyChannel: re-LISTEN ", this.channelName);
-					// A failure in the subscriber must not stop the receive loop.
-					try { this.Reconnected?.Invoke(); } catch (System.Exception ex3) { Logger.Warning("NotifyChannel: handling Reconnected failed (continuing): ", ex3.Message); }
-				} catch (OperationCanceledException) {
-					break;
-				} catch (System.Exception ex2) {
-					Logger.Warning("NotifyChannel: reconnect failed (retrying in 2s): ", ex2.Message);
-				}
+				this.DropListenConnection();
 			}
 		}
+	}
+
+	/// <summary>
+	/// Waits, then re-LISTENs. On success it swaps in the new <see cref="listenConn"/>, calls <see cref="Reconnected"/>
+	/// and returns true. A failure (being stopped included) is false. The failures are thinned out in the log (so that
+	/// a PostgreSQL that is down for long does not flood it).
+	/// </summary>
+	private async Task<bool> TryReconnectAsync(int failures, CancellationToken ct) {
+		try {
+			await Task.Delay(ReconnectDelay(failures), ct);
+		} catch (OperationCanceledException) {
+			return false;
+		}
+		NpgsqlConnection? newConn = null;
+		try {
+			newConn = new NpgsqlConnection(this.connectionString);
+			await newConn.OpenAsync(ct);
+			newConn.Notification += this.OnNotification;
+			using (var cmd = newConn.CreateCommand()) {
+				cmd.CommandText = $"LISTEN {Pg.QuoteIdentifier(this.channelName)}";
+				await cmd.ExecuteNonQueryAsync(ct);
+			}
+		} catch (OperationCanceledException) {
+			this.DisposeQuietly(newConn);
+			return false;
+		} catch (System.Exception ex) {
+			this.DisposeQuietly(newConn);
+			var attempt = failures + 1;
+			if (ShouldLogReconnectFailure(attempt)) {
+				Logger.Warning("NotifyChannel: reconnect failed (attempt ", attempt, ", retrying in ", (int)ReconnectDelay(attempt).TotalSeconds, " seconds): ", ex.Message);
+			}
+			return false;
+		}
+		if (ct.IsCancellationRequested) {
+			this.DisposeQuietly(newConn);
+			return false;
+		}
+		this.listenConn = newConn;
+		Logger.Information("NotifyChannel: re-LISTEN ", this.channelName, " (reconnected on attempt ", failures + 1, ")");
+		// A failure on the subscriber's side does not stop the receive loop.
+		try { this.Reconnected?.Invoke(); } catch (System.Exception ex3) { Logger.Warning("NotifyChannel: handling Reconnected failed (continuing): ", ex3.Message); }
+		return true;
+	}
+
+	/// <summary>The wait before a re-LISTEN. Doubles from 2 seconds and levels off at 60 (2 / 4 / 8 / 16 / 32 / 60 / 60 ...).</summary>
+	private static TimeSpan ReconnectDelay(int failures) {
+		var seconds = Math.Min(2 * (1 << Math.Min(failures, 5)), 60);
+		return TimeSpan.FromSeconds(seconds);
+	}
+
+	/// <summary>Which failed attempts go to the log: the first 3, then every 10th (every 10 minutes at 60-second intervals).</summary>
+	private static bool ShouldLogReconnectFailure(int attempt) {
+		return attempt <= 3 || attempt % 10 == 0;
+	}
+
+	private void DropListenConnection() {
+		var conn = this.listenConn;
+		if (conn == null) {
+			return;
+		}
+		this.listenConn = null;
+		this.DisposeQuietly(conn);
+	}
+
+	private void DisposeQuietly(NpgsqlConnection? conn) {
+		if (conn == null) {
+			return;
+		}
+		conn.Notification -= this.OnNotification;
+		try { conn.Dispose(); } catch { }
 	}
 
 	private void OnNotification(object sender, NpgsqlNotificationEventArgs e) {

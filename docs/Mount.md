@@ -390,8 +390,15 @@ invalidates the kernel's page and dentry caches.
   before finishing too). The receiver discards **only the clean entries** of the `InodeCache` and the
   `ContentCache` - **the unflushed dirty data and the metadata write-back's pending inodes (which have no row in
   the database) are kept**. Discarding is safe for the discarding side, so firing it generously breaks nothing.
-- **Re-synchronizing after a disconnected notification is unverified** (the re-synchronization above is about
-  "the sender noticed that it dropped something"; **if the receiver had dropped its LISTEN, nobody can notice**).
+- **When the LISTEN connection is cut, it is re-established again and again until stopped** (v0.2.3 onwards). The wait
+  doubles from 2 seconds up to 60, and the failures are logged for the first 3 attempts and every 10th after that. Once
+  it is back, the notifications sent while it was cut have been missed, so **every clean cache entry is dropped**, as
+  above. **Up to v0.2.2 a single failed attempt quietly ended the receive loop**, and no notification (control messages
+  included) arrived until a remount. Whether it is up now can be seen in `notify: ... connected=yes|no` of
+  `pgfsctl status` (the value as of the heartbeat).
+- **Re-synchronizing after a disconnected notification is unverified** (the re-synchronization above is about "the sender
+  noticed that it dropped something" and about a successful reconnect; **the notifications that came while it was cut do
+  not arrive**. Because the reconnect drops everything, the next open gives the correct value).
 - **Recovering the cache and recovering the display are different things.** Receiving a discard-everything drops
   the `InodeCache` and the `ContentCache`, so **opening it again gives the correct value**. But
   **there is nothing to hand to the path that tells the OS "this changed" (`Api.OsBridge`) on a

@@ -17,6 +17,7 @@ mount.pgfs (Linux) でマウント済みの PGFS に対して、実装済み機�
 | [prune.sh](prune.sh) | **`pgfsctl prune` 専用** (19 件・`pgfsctl` の終了コードの確認も含む)。異常終了が残したものの掃除。**psql 必須** (人工の残骸を作るため)。自分でマウントを張り替え、`kill -9` で本物の `.fuse_hidden` 残骸も作る |
 | [handles.sh](handles.sh) | **ハンドルリーク専用** (**11 件**)。`pgfsctl status` の `handles` 行を見て、借りたハンドルが必ず返っていることを確認する。**psql 必須** (スナップショットを ping で撃たせるため)。自分でマウントを張り替える |
 | [crossclient.sh](crossclient.sh) | **cross-client 専用** (**19 件**)。同じ DB-FS を **2 マウント**して可視性を見る (Windows の [crossclient.ps1](../windows/crossclient.ps1) の Linux 版)。自分で 2 つマウントを張る |
+| [notify.sh](notify.sh) | **LISTEN の張り直し専用** (1 件)。張り直しが何回か失敗しても、DB に繋がるようになれば LISTEN が戻ることを確かめる。**このスクリプト専用の DB (`pgfs_notify_test`) を mkfs して、最初と最後に DROP する**。接続するロールに superuser が要る。**psql 必須** |
 | [negcache.sh](negcache.sh) | **negative lookup キャッシュ専用** (7 件)。`mount.negative_cache_ttl_ms` の可視性契約。自分でマウントを張り替え、他クライアントは psql 直接 INSERT で代用 |
 | [run.cmd](run.cmd) | テスト**だけ**実行 (マウント済み前提) |
 | [flow.ps1](flow.ps1) | **全フロー**: rsync → publish → mount → test → unmount (PowerShell) |
@@ -52,7 +53,7 @@ mount.pgfs (Linux) でマウント済みの PGFS に対して、実装済み機�
 
 | スイート | `psql` を引けないとき |
 |---|---|
-| `prune.sh` / `handles.sh` / `negcache.sh` | **前提チェックで `exit 2`** (1 件も走らない。黙って緑にはならない) |
+| `prune.sh` / `handles.sh` / `negcache.sh` / `notify.sh` | **前提チェックで `exit 2`** (1 件も走らない。黙って緑にはならない) |
 | `wbmeta.sh` | **前提チェックが無い**。走りはするが **DB 側の検査が個別に `skip` へ落ちる** — 全体は緑に見えるのに、確かめているのは FS 側だけになる |
 | `e2e.sh` / `writeback.sh` / `crossclient.sh` / `startup.sh` | `psql` を使わない (`startup.sh` は fallback の 1 件だけ skip) |
 
