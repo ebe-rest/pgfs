@@ -47,6 +47,13 @@ The target is resolved by the same [ConfigLoader](../src/core/src/Config/ConfigL
 If a `pgfs.toml` is on the search path, whatever is not given on the CLI is filled in from it (the precedence is
 CLI > TOML > the database > the default). For the details see [settings-matrix.md](design/settings-matrix.md).
 
+**Only the connection options above, `--json` and the options of each subcommand are accepted** (v0.2.3 onwards).
+Anything else (an unknown option, a mount option such as `--mount-point`, an extra argument) **exits 2 and does
+nothing**. Up to v0.2.2 it was swallowed with just a warning and the exit code was 0, so a typo looked like the
+"success" of an operation that was not the one meant (`config set audit.enabled true --bogus` rewrote the value).
+The first extra argument used to be taken as the settings file (`pgfsctl status /etc/pgfs.toml`), so **pass the
+settings file with `-f`**.
+
 ---
 
 ## `config` - looking at and changing the settings
@@ -211,7 +218,7 @@ something a person should review. It cannot be given together with `--apply` (ex
 |---|---|
 | 0 | Success (for `--check`: "nothing to clean up") |
 | 1 | `--check` found something to clean up / a gravestone. Or a run-time error such as a failed connection |
-| 2 | An invalid argument (an unknown option / `--check` together with `--apply` / `--mounts-older-than` under 600) - **1 up to v0.2.1** |
+| 2 | An invalid argument (`--check` together with `--apply` / `--mounts-older-than` under 600 or without a value / an unknown option or an extra argument - **unknown options from v0.2.3 on; v0.2.2 ignored them and exited 0**) - **1 up to v0.2.1** |
 
 > **A failed connection is exit 1 too**, so to be sure that a 1 from `--check` means "there is rubbish", look at
 > the standard error as well (with `--json`, output that parses as JSON means the run itself succeeded).
@@ -318,9 +325,9 @@ reviewed (before, they could only be removed with SQL, and could not be cleared 
   can be removed this way.
 - It cannot be given together with `--check` / `--force` (exit 2).
 
-> **Note**: `pgfsctl` **silently ignores unknown options**. Given `--forget-tombstone ... --apply`, a `pgfsctl` of
+> **Note**: **`pgfsctl` up to v0.2.2 silently ignores unknown options** (exit 2 from v0.2.3 on). Given `--forget-tombstone ... --apply`, a `pgfsctl` of
 > v0.2.1 or earlier **removes no gravestone and runs the ordinary `prune --apply`** (it removes old rows and, when
-> nothing is live, orphan data / `.fuse_hidden*`). Check the version before using it.
+> nothing is live, orphan data / `.fuse_hidden*`). Where an old version is in the mix, check the version before using it.
 
 ### Examples
 
@@ -340,7 +347,7 @@ pgfsctl prune --forget-tombstone <mount_id> --apply  # remove a gravestone that 
 | The code | What it means |
 |---|---|
 | 0 | Success |
-| 1 | An invalid argument / an unknown subcommand / a refused `config set` (Format / File+NextMount / an unknown key / failed validation) / a failed connection and so on |
-| 2 | An invalid argument of `prune` (v0.2.2 onwards; invalid arguments of the other subcommands stay 1) |
+| 1 | A failure at run time: an unknown key for `config get` / a refused `config set` (Format / File+NextMount / an unknown key / failed validation) / a failed connection and so on / `prune --check` found something to clean up / an id given to `--forget-tombstone` is not a gravestone |
+| 2 | **Wrong usage** (nothing is done): an unknown option / a mount option / an extra argument / an option without its value / no subcommand or an unknown one / `config` without a verb, with an unknown verb or with missing arguments / an invalid combination for `prune` or a `--mounts-older-than` below the lower bound. **Up to v0.2.2 only `prune` exited 2 and the others 1 (an unknown option exited 0)** |
 
 For the 0 / 1 of `prune --check`, see [the `prune` section](#prune---cleaning-up-what-an-abnormal-exit-left-behind).

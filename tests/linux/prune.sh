@@ -213,6 +213,24 @@ test_prune_check_exit_code() {
 	pass
 }
 
+test_prune_rejects_unknown_options() {
+	# ★ **An unknown option, an extra argument and an option without its value exit 2 and remove nothing** (v0.2.3).
+	#   Up to v0.2.2 `--bogus x --apply` was swallowed with just a warning, **ran the ordinary `prune --apply` and
+	#   exited 0** (the same road by which an old pgfsctl given `--forget-tombstone` removed old rows, not tombstones).
+	umount_all
+	drop_dead_rows
+	make_stale_rows
+	local rc args
+	for args in "--bogus x --apply" "--apply /etc/pgfs.toml" "--apply --mount-point /x" "--apply --mounts-older-than"; do
+		# shellcheck disable=SC2086
+		"$BIN/pgfsctl" prune -c "$CONN" -s "$SCHEMA" $args >/dev/null 2>&1; rc=$?
+		if [ "$rc" != "2" ]; then fail "prune $args exits $rc (expected 2)"; cleanup_rows; return; fi
+		if ! row_exists "$MARK_PLAIN"; then fail "prune $args was rejected, yet the old row is gone"; cleanup_rows; return; fi
+	done
+	cleanup_rows
+	pass
+}
+
 test_status_folds_old_rows() {
 	# ★ **status folds rows whose heartbeat is at least 10 minutes old (except tombstones) out of the list and
 	#   Layer 3** (v0.2.2). Tombstones are shown. When there is something to clean up, a one-line summary
@@ -634,6 +652,7 @@ run test_prune_removes_fuse_hidden_right_after_kill
 run test_mount_start_reaps_same_host_dead_rows
 run test_prune_treats_same_host_dead_row_as_stale
 run test_prune_check_exit_code
+run test_prune_rejects_unknown_options
 run test_status_folds_old_rows
 run test_forget_tombstone_by_id
 run test_forget_tombstone_refuses_non_tombstone

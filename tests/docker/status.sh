@@ -12,6 +12,8 @@
 #   4) status: inode_count grew, used_bytes>0, chunk_count>=1 (Layer 2 aggregates the real data).
 #   4.5) Layer 3: read the file to warm the content cache -> a ping NOTIFY to refresh the snapshot at once ->
 #        the status text shows content chunks>=1 / inode hits>0 / the effective config (audit.enabled) / notify listen=on.
+#   4b) wrong arguments (an unknown option / a mount flag / an extra positional) exit 2, and a rejected config set
+#       does not change the value (v0.2.3).
 #   5) unmount -> status: 0 activity rows (deregistered), table_present still true.
 #
 # Usage:
@@ -150,6 +152,20 @@ log "Layer 3: content chunks=$CHUNKS_L3 / inode hits=$IHITS"
 [ "${IHITS:-0}" -gt 0 ]     || fail "Layer3: inode cache hits is 0 (is the Load-boundary counter not working?)"
 echo "$T" | grep -q "audit.enabled =" || fail "Layer3: the effective config (audit.enabled) is not printed"
 echo "$T" | grep -q "listen=on"       || fail "Layer3: notify listen=on is not printed"
+
+# === 4b) wrong arguments exit 2 and do nothing (v0.2.3) ===
+# Up to v0.2.2 an unknown option was swallowed with a warning and the exit code was 0
+# (`config set ... --bogus` **wrote the value**).
+ctl_rc() { dexec sh -c "pgfsctl $1 -c '$PGFS_CONN' -s '$PGFS_SCHEMA'" >/dev/null 2>&1; echo $?; }
+AUDIT0=$(dexec sh -c "pgfsctl config get audit.enabled --json -c '$PGFS_CONN' -s '$PGFS_SCHEMA'" 2>/dev/null | grep '"value"')
+[ "$(ctl_rc 'status --aply')" = "2" ]                     || fail "args: status --aply does not exit 2"
+[ "$(ctl_rc 'config list --foo')" = "2" ]                 || fail "args: config list --foo does not exit 2"
+[ "$(ctl_rc 'status --mount-point /x')" = "2" ]           || fail "args: a mount flag (--mount-point) does not exit 2"
+[ "$(ctl_rc 'status /etc/pgfs.toml')" = "2" ]             || fail "args: an extra positional does not exit 2"
+[ "$(ctl_rc 'config set audit.enabled true --bogus')" = "2" ] || fail "args: config set ... --bogus does not exit 2"
+AUDIT1=$(dexec sh -c "pgfsctl config get audit.enabled --json -c '$PGFS_CONN' -s '$PGFS_SCHEMA'" 2>/dev/null | grep '"value"')
+[ -n "$AUDIT0" ] && [ "$AUDIT0" = "$AUDIT1" ] || fail "args: a rejected config set changed the value ($AUDIT0 -> $AUDIT1)"
+[ "$(ctl_rc 'status --json')" = "0" ]                     || fail "args: a valid combination (status --json) was rejected too"
 
 # === 5) status after the unmount and the deregistration ===
 log "unmount"

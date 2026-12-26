@@ -19,7 +19,26 @@ authoritative for how things came about).
 
 ## [Unreleased] v0.2.3
 
-(Nothing yet)
+### ⚠ Changes that require a migration
+
+- **`pgfsctl` rejects everything but the connection options (`-c` / `-s` / `-x` / `-f` / `--setting-path` and their aliases)
+  and the options of each subcommand (exit 2, nothing is done)**. Up to v0.2.2 it swallowed an unknown option with a
+  warning and exited 0. What is rejected now:
+  - Unknown options (`status --aply`, `prune --bogus x` and so on).
+  - Mount options (`--mount-point`, `--write-back` and so on). Up to v0.2.2 they were ignored **without even a warning**.
+  - Extra arguments. Up to v0.2.2 the first one was taken as the settings file (`pgfsctl status /etc/pgfs.toml` worked).
+    **Change it to `-f /etc/pgfs.toml`**.
+- **The exit codes of `pgfsctl` are now uniformly "2 = wrong usage / 1 = a failure at run time"**. Up to v0.2.2 the
+  argument errors of `config` / `status` / the choice of subcommand (no subcommand, an unknown one, `config` without a
+  verb, with an unknown verb or with missing arguments) exited 1. An unknown key, a refused `config set` and a failed
+  connection still exit 1.
+
+### Fixed
+
+- **`pgfsctl` ignored unknown options and carried out something other than what was meant, as a success.** For example,
+  `pgfsctl config set audit.enabled true --bogus` **rewrote the value** and exited 0 up to v0.2.2, and
+  `prune --forget-tombstone X --apply` given to a `pgfsctl` of v0.2.1 or before ran the ordinary `prune --apply`
+  instead of removing the gravestone.
 
 ## [v0.2.2] - 2026-10-04
 

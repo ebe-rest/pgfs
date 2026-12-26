@@ -17,7 +17,21 @@
 
 ## [Unreleased] v0.2.3
 
-(まだ無し)
+### ⚠ 移行が必要な変更
+
+- **`pgfsctl` は、接続オプション (`-c` / `-s` / `-x` / `-f` / `--setting-path` とその別名) と各サブコマンドのオプション以外を拒否する (exit 2・何もしない)**。
+  v0.2.2 までは未知のオプションを警告だけで飲んで exit 0 で動いていた。拒否するようになったもの:
+  - 未知のオプション (`status --aply` / `prune --bogus x` など)。
+  - mount 用のオプション (`--mount-point` / `--write-back` など)。v0.2.2 までは**警告も出さずに**無視していた。
+  - 余った引数。v0.2.2 までは 1 個目が設定ファイル扱いだった (`pgfsctl status /etc/pgfs.toml` が動いていた)。**`-f /etc/pgfs.toml` に直す**。
+- **`pgfsctl` の終了コードを「2 = 使い方の誤り / 1 = 実行時の失敗」に揃えた**。v0.2.2 までは `config` / `status` / サブコマンドの選択の引数エラー
+  (サブコマンド無し・未知のサブコマンド・`config` の verb 無し / 未知の verb / 引数不足) が 1 だった。未知キー・`config set` の拒否・接続失敗は 1 のまま。
+
+### 修正
+
+- **`pgfsctl` が未知のオプションを無視して、意図と違う操作を成功として実行していた**のを直した。
+  例: `pgfsctl config set audit.enabled true --bogus` は v0.2.2 まで**値を書き換えて** exit 0、
+  v0.2.1 以前の `pgfsctl` に `prune --forget-tombstone X --apply` を渡すと墓標でなく通常の `prune --apply` が走っていた。
 
 ## [v0.2.2] - 2026-10-04
 

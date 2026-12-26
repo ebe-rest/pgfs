@@ -38,6 +38,10 @@ PGFS の **実行時コントロールプレーン CLI** `pgfsctl` の仕様で�
 
 `pgfs.toml` が探索パス上にあれば CLI 未指定分はそこから補完されます（優先順位は CLI > TOML > DB > 既定）。詳細は [settings-matrix.ja.md](design/settings-matrix.ja.md)。
 
+**受け付けるのは上の接続オプション・`--json`・各サブコマンドのオプションだけ**です (v0.2.3〜)。それ以外 (未知のオプション、`--mount-point` などの mount 用オプション、余った引数) は **exit 2 で何もしません**。
+v0.2.2 までは警告だけで飲んで exit 0 で動いていたので、打ち間違いが意図と違う操作の「成功」に見えていました
+(`config set audit.enabled true --bogus` は値を書き換えていた)。余った引数の 1 個目は設定ファイル扱いだった (`pgfsctl status /etc/pgfs.toml`) ので、**設定ファイルは `-f` で渡します**。
+
 ---
 
 ## `config` — 設定の参照・変更
@@ -151,7 +155,7 @@ pgfsctl prune --forget-tombstone <mount_id|all> [--forget-tombstone ...] [--appl
 |---|---|
 | 0 | 成功 (`--check` では「掃除するものが無い」) |
 | 1 | `--check` で掃除できるもの / 墓標がある。または接続失敗等の実行時エラー |
-| 2 | 引数不正 (未知のオプション / `--check` と `--apply` の併用 / `--mounts-older-than` が 600 未満) — **v0.2.1 までは 1** |
+| 2 | 引数不正 (`--check` と `--apply` の併用 / `--mounts-older-than` が 600 未満・値欠け / 未知のオプション・余った引数 — **未知のオプションは v0.2.3〜。v0.2.2 は無視して exit 0**) — **v0.2.1 までは 1** |
 
 > **接続失敗も exit 1** なので、`--check` の 1 を「ゴミあり」と断定したいときは標準エラーも見てください
 > (`--json` なら出力が JSON として読めれば実行は成功しています)。
@@ -247,9 +251,9 @@ psql の無い Windows では片付けられませんでした)。
   この道で墓標以外の行が消えることはありません。
 - `--check` / `--force` とは同時に指定できません (exit 2)。
 
-> **注意**: `pgfsctl` は**未知のオプションを黙って無視します**。v0.2.1 以前の `pgfsctl` に
+> **注意**: **v0.2.2 までの `pgfsctl` は未知のオプションを黙って無視します** (v0.2.3 から exit 2)。v0.2.1 以前の `pgfsctl` に
 > `--forget-tombstone ... --apply` を渡すと、**墓標は消えずに通常の `prune --apply` が走ります**
-> (古い行と、live が居なければ孤児 data / `.fuse_hidden*` を消す)。版を確かめてから使ってください。
+> (古い行と、live が居なければ孤児 data / `.fuse_hidden*` を消す)。古い版が混ざる環境では版を確かめてから使ってください。
 
 ### 例
 
@@ -269,7 +273,7 @@ pgfsctl prune --forget-tombstone <mount_id> --apply  # 確認した墓標を消�
 | コード | 意味 |
 |---|---|
 | 0 | 成功 |
-| 1 | 引数不正 / 未知サブコマンド / `config set` の拒否（Format/File+NextMount/未知キー/検証失敗）/ 接続失敗等 |
-| 2 | `prune` の引数不正 (v0.2.2〜。他のサブコマンドの引数不正は 1 のまま) |
+| 1 | 実行時の失敗: `config get` の未知キー / `config set` の拒否（Format/File+NextMount/未知キー/検証失敗）/ 接続失敗等 / `prune --check` で掃除するものあり / `--forget-tombstone` に墓標でない id |
+| 2 | **使い方の誤り** (何もしない): 未知のオプション / mount 用のオプション / 余った引数 / オプションの値欠け / サブコマンド無し・未知のサブコマンド / `config` の verb 無し・未知の verb・引数不足 / `prune` の組み合わせ不正・`--mounts-older-than` の下限割れ。**v0.2.2 までは `prune` だけが 2 で、他は 1 (未知のオプションは exit 0)** |
 
 `prune --check` の 0 / 1 は [§prune](#prune--異常終了が残したものの掃除-追加) を参照。

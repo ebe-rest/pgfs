@@ -23,7 +23,7 @@ public static class Program
 		try {
 			if (args.Length == 0) {
 				ShowUsage();
-				return 1;
+				return 2;
 			}
 			var sub = args[0];
 			var rest = args[1..];
@@ -45,7 +45,10 @@ public static class Program
 			}
 			Console.Error.WriteLine($"unknown subcommand '{sub}'");
 			ShowUsage();
-			return 1;
+			return 2;
+		} catch (CliUsageException ex) {
+			Console.Error.WriteLine($"Error: {ex.Message}");
+			return 2;
 		} catch (Exception ex) {
 			Console.Error.WriteLine($"Error: {ex.Message}");
 			return 1;

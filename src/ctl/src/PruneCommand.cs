@@ -14,7 +14,8 @@ using Core.Api;
 /// <para>
 /// <b>Exit codes</b> (v0.2.2): 0 = success / 1 = <c>--check</c> found something to clean up (tombstones included) /
 /// 2 = an argument error. <c>--check</c> prints the same report as the dry run, for cron / monitoring to "tell me when
-/// things pile up".
+/// things pile up". Whatever is not an option of its own goes to <see cref="CliUtil.Resolve"/>, and anything but a
+/// connection option exits 2 (v0.2.3).
 /// </para>
 /// </summary>
 public static class PruneCommand
@@ -48,7 +49,11 @@ public static class PruneCommand
 				i++;
 				continue;
 			}
-			if (opts[i] == "--mounts-older-than" && i + 1 < opts.Length) {
+			if (opts[i] == "--mounts-older-than") {
+				if (i + 1 >= opts.Length) {
+					Console.Error.WriteLine("--mounts-older-than: specify a number of seconds.");
+					return 2;
+				}
 				if (!long.TryParse(opts[i + 1], out grace)) {
 					Console.Error.WriteLine($"--mounts-older-than: cannot be read as a number of seconds: {opts[i + 1]}");
 					return 2;

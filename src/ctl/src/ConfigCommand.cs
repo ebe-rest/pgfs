@@ -20,7 +20,7 @@ public static class ConfigCommand
 	public static int Run(string[] rest) {
 		if (rest.Length == 0) {
 			Console.Error.WriteLine("config requires a verb: list | get | set");
-			return 1;
+			return 2;
 		}
 		var verb = rest[0];
 		switch (verb) {
@@ -29,20 +29,20 @@ public static class ConfigCommand
 			case "get": {
 				if (rest.Length < 2) {
 					Console.Error.WriteLine("config get requires <scope.key>");
-					return 1;
+					return 2;
 				}
 				return RunGet(rest[1], rest[2..]);
 			}
 			case "set": {
 				if (rest.Length < 3) {
 					Console.Error.WriteLine("config set requires <scope.key> <value>");
-					return 1;
+					return 2;
 				}
 				return RunSet(rest[1], rest[2], rest[3..]);
 			}
 		}
 		Console.Error.WriteLine($"unknown config verb '{verb}' (expected list | get | set)");
-		return 1;
+		return 2;
 	}
 
 	private static int RunList(string[] opts) {
