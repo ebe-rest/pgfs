@@ -80,12 +80,14 @@ public static class Program
 			filesystem stats (inode/file/chunk counts, used bytes, audit, citus).
 
 			'prune' cleans up what an abnormal exit left behind: stale {prefix}mounts
-			rows, orphan data rows, and the .fuse_hidden* leftovers of libfuse. It is a
-			DRY RUN by default; pass --apply to delete. Rows that record unflushed loss
-			(tombstones) are never deleted. The data-destroying part is skipped while any
-			mount is live (--force overrides; stop every mount first). --check prints the
-			same report and exits 1 when there is anything to clean up (tombstones included),
-			0 otherwise - for cron / monitoring. Argument errors exit 2.
+			rows and orphan data rows. It is a DRY RUN by default; pass --apply to delete.
+			Files named like libfuse's leftovers (.fuse_hidden + 16 hex digits) are only
+			listed, never deleted: the name alone cannot tell them from your own files.
+			Rows that record unflushed loss (tombstones) are never deleted either. The
+			data-destroying part is skipped while any mount is live (--force overrides;
+			stop every mount first). --check prints the same report and exits 1 when there
+			is anything to clean up (tombstones included; listed-only names are not), 0
+			otherwise - for cron / monitoring. Argument errors exit 2.
 			--forget-tombstone <mount_id> (repeatable, or 'all') deletes tombstones only
 			(dry run unless --apply). If any id is not a tombstone, nothing is deleted (exit 1).
 			""");

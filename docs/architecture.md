@@ -203,8 +203,9 @@ The concrete cases are to be gathered into thin wrappers such as a future `Api.S
   with the SD). Linux stays with the kernel's `default_permissions`. The design is in
   [permission-interop.md, the decision on Windows](design/permission-interop.md).
 - `PruneAdmin.cs`: **cleaning up what an abnormal exit left behind** (the substance of `pgfsctl prune`). It
-  removes the old rows of `{prefix}mounts`, the orphan data and libfuse's `.fuse_hidden*`, **with a different
-  liveness decision per kind**. The specification is in [Pgfsctl.md, prune](Pgfsctl.md).
+  removes the old rows of `{prefix}mounts` and the orphan data, **with a different liveness decision per kind**.
+  A `.fuse_hidden*` of unknown origin is only shown with its location and not deleted. The specification is in
+  [Pgfsctl.md, prune](Pgfsctl.md).
 - `ChunkDelete.cs`: removes the rows of `{prefix}data_chunk` **in ranges of 32 `chunk_index`**. The unlink, the
   truncation and the orphan data of `prune` go through it. Removing everything in one statement passes the command
   timeout on a large file and is cancelled (v0.2.3).

@@ -586,6 +586,26 @@ test_xc_user_named_fuse_hidden_is_listed() {
 	pass
 }
 
+test_xc_hidden_format_dir_and_symlink_are_listed() {
+	# ★ **A directory and a symlink are not hidden even when the name matches the format exactly** (v0.2.3).
+	#   libfuse deflects only open files, so these two always belong to a user.
+	#   A regular file cannot be told apart by its name, so it is still hidden (docs/design/namespace-policy.md).
+	local dir=".fuse_hidden0000000600000001" link=".fuse_hidden0000000600000002"
+	rm -f "$A/$link" "$A/$dir/in.txt" 2>/dev/null; rmdir "$A/$dir" 2>/dev/null
+	mkdir "$A/$dir" && printf 'in' > "$A/$dir/in.txt" && ln -s target "$A/$link" || { fail "creating on A"; return; }
+	# Wait until the symlink, made last, has arrived too (waiting only for the first would give a false FAIL when it is late).
+	wait_until '[ -f "$B/.fuse_hidden0000000600000001/in.txt" ] && [ -L "$B/.fuse_hidden0000000600000002" ]' || { fail "what was created is not visible from B (a precondition)"; return; }
+	local m name listed
+	for m in "$A" "$B"; do
+		for name in "$dir" "$link"; do
+			listed=$(ls -a "$m" 2>/dev/null | grep -cxF -- "$name")
+			if [ "$listed" != "1" ]; then fail "$name does not show up in ls of $m ($listed)"; return; fi
+		done
+	done
+	rm -f "$A/$link" "$A/$dir/in.txt" 2>/dev/null; rmdir "$A/$dir" 2>/dev/null
+	pass
+}
+
 test_xc_writeback_flush_does_not_undo_remote_truncate() {
 	# * **When another mount truncates while dirty data is held, the flush must not roll the shrunk size back.**
 	#
@@ -940,6 +960,7 @@ run test_xc_append_lands_at_true_end
 run test_xc_append_keeps_all_bytes_when_split
 run test_xc_fuse_hidden_not_listed
 run test_xc_user_named_fuse_hidden_is_listed
+run test_xc_hidden_format_dir_and_symlink_are_listed
 run test_xc_resync_drops_stale_cache
 run test_xc_relisten_drops_stale_cache
 run test_xc_root_attr_propagates

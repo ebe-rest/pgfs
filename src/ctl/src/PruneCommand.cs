@@ -208,37 +208,91 @@ public static class PruneCommand
 		Console.WriteLine($"  {report.OrphanDataIds.Count} row(s) / {report.OrphanDataBytes} byte(s)");
 		Console.WriteLine();
 
-		Console.WriteLine("libfuse leftovers (.fuse_hidden*):");
-		Console.WriteLine($"  {report.FuseHidden.Count}");
-		foreach (var f in report.FuseHidden) {
-			Console.WriteLine($"    {f.Name} (inode {f.Id}, {f.Size} byte(s))");
+		// **Not deleted.** The name alone cannot decide whether libfuse deflected it or a user made it, so show where it is
+		// and leave it to a person.
+		Console.WriteLine("Names of unknown origin (.fuse_hidden + 16 hex digits; never deleted, not even with --apply --force):");
+		Console.WriteLine($"  {report.UnverifiedHidden.Count}");
+		foreach (var f in report.UnverifiedHidden) {
+			Console.WriteLine($"    {DescribeLocation(f)} (inode {f.Id}, parent {f.ParentId}, {f.Size} byte(s))");
+		}
+		if (report.UnverifiedHidden.Count > 0) {
+			Console.WriteLine("  Whether libfuse left them or a user named them that way cannot be told apart.");
+			Console.WriteLine("  What follows pgfs: is the location inside pgfs. Replace it with your mount point, and check the contents and that nothing is using the file before you touch it.");
 		}
 		Console.WriteLine();
 
 		if (!report.MountsTablePresent) {
 			// **The registry cannot be read = whether any mount is alive cannot be decided.** Even --force leaves the data side alone.
 			Console.WriteLine("Note: {prefix}mounts cannot be read, so whether any mount is alive cannot be decided.");
-			Console.WriteLine("  The side that deletes data (orphan data / .fuse_hidden) is left alone even with --force.");
+			Console.WriteLine("  The side that deletes data (orphan data) is left alone even with --force.");
 			Console.WriteLine("  On an existing filesystem, run the migration (docs/ddl/pgfs_mounts.sql) first (see the CHANGELOG).");
 		}
 		if (report.LiveMounts.Count > 0 && !force) {
 			// **The side that deletes data stays away while any live mount is around.** It would otherwise catch
 			// "bodies a running mount is keeping alive only while they are open", and the bodies of pending inodes
 			// that are not in the database yet (docs/design/handle-context.md, the Core design of stage C).
-			Console.WriteLine("Note: there are live mounts, so the side that deletes data (orphan data / .fuse_hidden) is left alone.");
+			Console.WriteLine("Note: there are live mounts, so the side that deletes data (orphan data) is left alone.");
 			Console.WriteLine("  Stop every mount and run it again (or --force if you really must).");
 		}
 		if (result == null) {
-			if (report.IsEmpty) { Console.WriteLine("There is nothing to clean up."); }
+			PrintNothingToDo(report);
 			return;
 		}
-		Console.WriteLine($"deleted: mounts {result.MountsDeleted} row(s) / .fuse_hidden {result.FuseHiddenDeleted} / orphan data {result.OrphanDataDeleted} row(s)");
+		Console.WriteLine($"deleted: mounts {result.MountsDeleted} row(s) / orphan data {result.OrphanDataDeleted} row(s)");
 		if (result.SkippedBecauseLive) {
 			Console.WriteLine("(the side that deletes data was skipped for the reason above)");
 		}
 		if (result.SkippedBecauseUnknown) {
 			Console.WriteLine("(whether any mount is alive could not be decided, so the side that deletes data was skipped)");
 		}
+	}
+
+	private static void PrintNothingToDo(PruneReport report) {
+		if (!report.IsEmpty) { return; }
+		if (report.UnverifiedHidden.Count == 0) {
+			Console.WriteLine("There is nothing to clean up.");
+			return;
+		}
+		Console.WriteLine($"There is nothing to delete automatically. {report.UnverifiedHidden.Count} name(s) of unknown origin are listed above (kept even with --force).");
+	}
+
+	/// <summary>
+	/// Where a name of unknown origin is. **Printed with <c>pgfs:</c> in front** - a plain <c>/dir/name</c> pasted into
+	/// <c>rm</c> would point at the root of the OS, not at the mount, and could delete another file of the same name.
+	/// When the parents cannot be followed to the root, say so instead of making a fragment look like a path.
+	/// </summary>
+	private static string DescribeLocation(PruneInode inode) {
+		if (inode.ParentPath == null) { return $"{inode.Name} [path unknown: the parents cannot be followed to the root]"; }
+		var path = inode.ParentPath + inode.Name;
+		var text = EscapeForDisplay(path);
+		if (text == path) { return "pgfs:" + text; }
+		return "pgfs:" + text + " [some characters are escaped]";
+	}
+
+	/// <summary>
+	/// Turns the characters that would split one entry over several lines or change how it looks (control, format, line
+	/// separators) into <c>\uXXXX</c>. **<c>\</c> itself becomes <c>\\</c>** - otherwise a name with a newline and a name that
+	/// is literally <c>\u000a</c> would be printed the same.
+	/// </summary>
+	private static string EscapeForDisplay(string value) {
+		var text = new System.Text.StringBuilder();
+		foreach (var ch in value) {
+			switch (char.GetUnicodeCategory(ch)) {
+			case System.Globalization.UnicodeCategory.Control:
+			case System.Globalization.UnicodeCategory.Format:
+			case System.Globalization.UnicodeCategory.LineSeparator:
+			case System.Globalization.UnicodeCategory.ParagraphSeparator:
+				text.Append($"\\u{(int)ch:x4}");
+				break;
+			case System.Globalization.UnicodeCategory.OtherPunctuation when ch == '\\':
+				text.Append("\\\\");
+				break;
+			default:
+				text.Append(ch);
+				break;
+			}
+		}
+		return text.ToString();
 	}
 
 	private static object ToJson(PruneReport report, PruneResult? result, bool apply) {
@@ -252,11 +306,15 @@ public static class PruneCommand
 				grace_seconds = report.MountsGraceSeconds,
 			},
 			orphan_data = new { rows = report.OrphanDataIds.Count, bytes = report.OrphanDataBytes },
-			fuse_hidden = report.FuseHidden.Count,
+			// **The number that would be deleted automatically.** From v0.2.3 the name alone is not enough, so it is always 0
+			// (the key stays for the compatibility of monitoring).
+			fuse_hidden = 0,
+			// The number of unknown origin. Not deleted, and not counted in the exit code of --check either.
+			fuse_hidden_unverified = report.UnverifiedHidden.Count,
 			applied = result switch {
 				{ } r => new {
 					mounts_deleted = r.MountsDeleted,
-					fuse_hidden_deleted = r.FuseHiddenDeleted,
+					fuse_hidden_deleted = 0,
 					orphan_data_deleted = r.OrphanDataDeleted,
 					skipped_because_live = r.SkippedBecauseLive,
 					skipped_because_unknown = r.SkippedBecauseUnknown,

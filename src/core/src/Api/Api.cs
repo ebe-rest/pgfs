@@ -1083,7 +1083,7 @@ public partial class Api : System.IDisposable
 	public Inode? GetById(long id) => this.inodeCache.Load(id);
 
 	/// <summary>
-	/// **Whether this is a trace libfuse left when it deflected an <c>unlink</c> of an open file** (<c>.fuse_hiddenXXXXXXXXXXXXXXXX</c>).
+	/// **Whether this may be a trace libfuse left when it deflected an <c>unlink</c> of an open file** (<c>.fuse_hiddenXXXXXXXXXXXXXXXX</c>).
 	/// <para>
 	/// libfuse with <c>hard_remove = 0</c> **turns an <c>unlink</c> of an open file into a rename to a hidden
 	/// name**. That is how it provides POSIX's "the name is gone but the fd is alive" through the high-level
@@ -1100,8 +1100,24 @@ public partial class Api : System.IDisposable
 	/// **a file the user named `.fuse_hidden...` themselves**. What libfuse creates is <c>.fuse_hidden</c>
 	/// followed by **16 hex digits**.
 	/// </para>
+	/// <para>
+	/// **Even so, this does not say that "libfuse deflected it"** - a user can give a file a name of the same format
+	/// (files brought over from another FUSE environment were an actual case). All it says is that it **may** be one,
+	/// so **do not delete on this test alone** (<see cref="PruneAdmin"/> only shows them and does not delete; v0.2.3).
+	/// </para>
+	/// <para>
+	/// Conversely, **anything but a regular file (a directory, a symlink and so on) cannot be one**. libfuse deflects
+	/// only a node whose open count is 1 or more, and only open and create raise that count (opendir does not).
+	/// </para>
 	/// </summary>
-	public static bool IsLibfuseHidden(string? name) {
+	public static bool MayBeLibfuseHidden(string? name, int mode) {
+		// **Compare the whole type field.** `Mode.IsFile` looks only at the S_IFREG bit, so it is also true for a symlink (0120000).
+		const int typeMask = 0xF000;
+		if ((mode & typeMask) != Mode.S_IFREG) { return false; }
+		return Api.HasLibfuseHiddenName(name);
+	}
+
+	private static bool HasLibfuseHiddenName(string? name) {
 		const string prefix = ".fuse_hidden";
 		if (name == null) { return false; }
 		if (name.Length != prefix.Length + 16) { return false; }
@@ -1141,7 +1157,7 @@ public partial class Api : System.IDisposable
 		// **Dokan does not remove them** (<see cref="HideLibfuseLeftovers"/> = false): libfuse creates no leftovers
 		// on Windows, so there is nothing to hide, and hiding would leave only "invisible yet undeletable".
 		if (this.HideLibfuseLeftovers) {
-			list.RemoveAll(child => Api.IsLibfuseHidden(child.Name));
+			list.RemoveAll(child => Api.MayBeLibfuseHidden(child.Name, child.Mode));
 		}
 		// Prefetch the occupied bytes for st_blocks in a single query, so the getattr calls that follow do not go to the database.
 		this.PrefetchOccupiedBytes(list);

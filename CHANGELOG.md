@@ -34,9 +34,24 @@ authoritative for how things came about).
   connection still exit 1.
 - **Building requires the .NET 10 SDK 10.0.4xx (10.0.405 or later)**, pinned by `global.json`. The released binaries bundle
   the runtime, so nothing changes for those who only run them.
+- **`pgfsctl prune` no longer deletes files named `.fuse_hidden` plus 16 hex digits** (not even with `--force`). The name alone
+  cannot tell a leftover of libfuse from a user's file, so it only shows where they are inside pgfs (`pgfs:/dir/name`). They do
+  not count in the exit code of `--check` either. In JSON, `fuse_hidden` and, when applied, `applied.fuse_hidden_deleted` are
+  always 0, and the number is in the new key `fuse_hidden_unverified`.
+  **Real leftovers do not go away on their own any more either.** Where `prune --apply` used to take care of them, they stay
+  until you check and remove them by hand, keep counting towards the usage (`df`), and make `rmdir` of the parent directory
+  fail. How to check and remove them is in [docs/Pgfsctl.md](docs/Pgfsctl.md).
+  **A `pgfsctl` up to v0.2.2 that is still around deletes them as before.** In a mixed environment, do not run `prune --apply`
+  with an old `pgfsctl`.
 
 ### Fixed
 
+- **⚠ Data could be lost: `pgfsctl prune --apply` deleted users' files.** It took files named `.fuse_hidden` plus 16 hex digits
+  (copied from another FUSE environment, for example) for leftovers of libfuse and deleted them, contents and all, and for a
+  directory of the same format the files in it could no longer be reached by path. It happens when no mount is live or when
+  `--force` is given.
+- **On Linux, directories and symbolic links named `.fuse_hidden` plus 16 hex digits did not show up in `ls`.** Regular files of
+  the same format still do not (a known limitation, [docs/Mount.md](docs/Mount.md)).
 - **Unlinking or truncating a large file failed with an I/O error on a slow disk and left the file behind.** A single
   `DELETE` removed every chunk, so the time of the statement grew with the size of the file, passed the command timeout
   of Npgsql (30 seconds by default) and was cancelled (reproduced by removing 1 GiB on a USB disk). The chunks are now

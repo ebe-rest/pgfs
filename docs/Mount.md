@@ -514,14 +514,19 @@ real file in the database**.
 
 - **They are removed from the enumeration (`ls` / `readdir`)** - without that they
   **appear in other mounts' `ls` (including Windows)**.
-  The decision matches **libfuse's format strictly**, so a name a user gave such as `.fuse_hidden...` is not
-  hidden.
+  What is hidden is **a regular file named `.fuse_hidden` plus 16 hex digits**. A name with another number of digits or
+  other characters, and **a directory or a symbolic link of the same format (v0.2.3 onwards), are not hidden**.
+  **A regular file a user gave such a name is hidden too** - the name alone cannot tell them apart (a known limitation).
+  With the metadata write-back enabled, it can show up in the listing of the mount that made it while it has not been
+  written to the database yet. The listing on Windows does not hide them ([Assign.md](Assign.md)).
 - **They are visible when named by path directly** (a `stat .fuse_hiddenXXXX` works). That is needed so that
   **the very mount keeping that fd alive can look up its own hidden file**.
 - **`kill -9`ing the daemon leaves them with their contents** (the cleanup is in the memory of the dead
-  process). The cleanup is **[`pgfsctl prune`](Pgfsctl.md)**.
+  process). **`pgfsctl prune` does not delete them and only shows where they are** (v0.2.3 onwards). Remove them by hand
+  after checking the contents and that nothing is using them. What is printed is the location inside pgfs, so do not pass
+  it to `rm` as it is; the steps are in [Pgfsctl.md, the `prune` section](Pgfsctl.md).
 - **An `rmdir` can give `ENOTEMPTY` although nothing is in the enumeration** (a parent with a hidden file left
-  in it). **When it looks empty but cannot be removed**, fire `prune`.
+  in it). **When it looks empty but cannot be removed**, find the hidden file with `pgfsctl prune` (which deletes nothing).
 
 > **It was decided not to take `hard_remove = 1` (= realizing the POSIX semantics in pgfs itself).** The reason,
 > and how far it was tried and where it dead-ended, are recorded with the measurements in

@@ -103,8 +103,12 @@ function Get-PruneJson {
 	try { return $out | ConvertFrom-Json } catch { return $null }
 }
 
-function Invoke-PruneApply {
-	$out = & $Pgfsctl prune --apply --json --setting-file $SettingFile 2>&1 | Out-String
+# `-Force` is used to check that it only "lifts the protection of live mounts" and has no effect on the protection of the
+# names of unknown origin (v0.2.3).
+function Invoke-PruneApply([switch]$Force) {
+	$extra = @()
+	if ($Force) { $extra = @("--force") }
+	$out = & $Pgfsctl prune --apply --json @extra --setting-file $SettingFile 2>&1 | Out-String
 	try { return $out | ConvertFrom-Json } catch { return $null }
 }
 
@@ -178,8 +182,8 @@ function test_prune_apply_removes_orphan {
 # ===== prune must not delete a user's files =====
 #
 # **When the picking side and the hiding side disagree, a file visible in `ls` is deleted, contents and all, by prune.**
-# `PruneAdmin.ScanFuseHidden` picks by **the prefix match `name LIKE '.fuse_hidden%'` alone**, whereas
-# `Api.IsLibfuseHidden`, the side that hides them from the enumeration, checks **the prefix plus 16 hex digits** strictly.
+# At first (while v0.2.0 was being developed) prune picked by **the prefix match `name LIKE '.fuse_hidden%'` alone**, whereas
+# the side that hides them from the enumeration (now `Api.MayBeLibfuseHidden`) checks **the prefix plus 16 hex digits** strictly.
 # It is inverted - **the enumeration is strict and the deletion is loose** - so a name a user chose matches only on the deleting side.
 # The `_` of a LIKE also matches **any single character** (unescaped), which picks up things whose prefix differs.
 #
@@ -192,6 +196,13 @@ function test_prune_apply_removes_orphan {
 
 $script:UserHiddenA = ".fuse_hidden_notes.txt"
 $script:UserHiddenB = ".fuseXhiddenAAAABBBBCCCCDDDD"
+# **C is a user's file whose name matches the format exactly** (v0.2.3). The name alone cannot tell it from something libfuse
+# deflected, so it is only shown as of unknown origin (fuse_hidden_unverified) and not deleted. D is a **directory** of the
+# same format - libfuse does not deflect directories, so it is not even counted (up to v0.2.2 only the inode row was
+# deleted and the contents could no longer be reached).
+$script:UserHiddenC = ".fuse_hidden0000000500000001"
+$script:UserHiddenD = ".fuse_hidden0000000600000001"
+$script:UnverifiedBaseline = -1
 $script:UserHiddenBody = "USER-DATA-MUST-SURVIVE"
 $script:HiddenBaseline = -1
 
@@ -201,18 +212,25 @@ function test_prune_scan_ignores_user_files_named_like_fuse_hidden {
 	$before = Get-PruneJson
 	if ($null -eq $before) { Fail "cannot read prune --json"; return }
 	$script:HiddenBaseline = [int]$before.fuse_hidden
+	$script:UnverifiedBaseline = [int]$before.fuse_hidden_unverified
 
 	if (-not (Start-Mount)) { Fail "cannot mount"; return }
 	try {
 		New-Item -ItemType Directory -Path $TestRoot -ErrorAction SilentlyContinue | Out-Null
 		Set-Content -LiteralPath ($TestRoot + "\" + $script:UserHiddenA) -Value $script:UserHiddenBody -NoNewline
 		Set-Content -LiteralPath ($TestRoot + "\" + $script:UserHiddenB) -Value $script:UserHiddenBody -NoNewline
+		Set-Content -LiteralPath ($TestRoot + "\" + $script:UserHiddenC) -Value $script:UserHiddenBody -NoNewline
+		New-Item -ItemType Directory -Path ($TestRoot + "\" + $script:UserHiddenD) -ErrorAction SilentlyContinue | Out-Null
+		Set-Content -LiteralPath ($TestRoot + "\" + $script:UserHiddenD + "\child.txt") -Value $script:UserHiddenBody -NoNewline
 
 		# **Confirm first that they show up in the enumeration.** If they are invisible here, the hiding
 		# side is picking them up too, and the very premise this regression protects collapses ("it disappears and the user cannot notice").
 		$names = @((Get-ChildItem -LiteralPath $TestRoot -Force -ErrorAction SilentlyContinue).Name)
-		if ($names -notcontains $script:UserHiddenA) { Fail "$($script:UserHiddenA) does not show up in the enumeration (the hiding side is loose as well)"; return }
-		if ($names -notcontains $script:UserHiddenB) { Fail "$($script:UserHiddenB) does not show up in the enumeration (the hiding side is loose as well)"; return }
+		if ($names -notcontains $script:UserHiddenA) { Fail "$($script:UserHiddenA) does not show up in the enumeration (the hiding side is loose too)"; return }
+		if ($names -notcontains $script:UserHiddenB) { Fail "$($script:UserHiddenB) does not show up in the enumeration (the hiding side is loose too)"; return }
+		# On Windows even an exact match is not hidden (docs/design/namespace-policy.md).
+		if ($names -notcontains $script:UserHiddenC) { Fail "$($script:UserHiddenC) does not show up in the enumeration (Windows is not supposed to hide it)"; return }
+		if ($names -notcontains $script:UserHiddenD) { Fail "$($script:UserHiddenD) does not show up in the enumeration (a directory is not supposed to be hidden)"; return }
 	}
 	finally { Stop-Mount }
 
@@ -223,6 +241,11 @@ function test_prune_scan_ignores_user_files_named_like_fuse_hidden {
 		Fail "a user's files are being picked up as libfuse leftovers ($($script:HiddenBaseline) -> $found)"
 		return
 	}
+	$unverified = [int]$after.fuse_hidden_unverified
+	if ($unverified -ne $script:UnverifiedBaseline + 1) {
+		Fail "only C should count as of unknown origin ($($script:UnverifiedBaseline) -> $unverified)"
+		return
+	}
 	Pass
 }
 
@@ -231,10 +254,19 @@ function test_prune_scan_ignores_user_files_named_like_fuse_hidden {
 function test_prune_apply_keeps_user_files_named_like_fuse_hidden {
 	if ($script:HiddenBaseline -lt 0) { Fail "the prerequisite test (the scan side) did not run"; return }
 
-	$result = Invoke-PruneApply
-	if ($null -eq $result) { Fail "cannot read prune --apply --json"; return }
-	# **With something live around, prune skips the data-deleting side entirely.** Going green on that
-	# would count "it never went to delete" as a PASS rather than "it did not delete".
+	$result = Invoke-PruneApply -Force
+	if ($null -eq $result) { Fail "cannot read prune --apply --force --json"; return }
+	# **While a mount is live, prune skips the whole data-deleting side.** Letting that go green would count "it did not go to
+	# delete" as a PASS, not "it survived".
+	# Without `applied` (still a dry run) the flags below look like null = false as well, so check that first.
+	if ($result.dry_run -or $null -eq $result.applied) {
+		Fail "--apply was not applied (dry_run = $($result.dry_run))"
+		return
+	}
+	if ([bool]$result.applied.skipped_because_unknown) {
+		Fail "prune skipped the data side because it could not read the registry (a regression cannot be detected in this state)"
+		return
+	}
 	if ([bool]$result.applied.skipped_because_live) {
 		Fail "a live mount was still around and prune skipped the data side (this regression cannot be detected in that state)"
 		return
@@ -242,7 +274,7 @@ function test_prune_apply_keeps_user_files_named_like_fuse_hidden {
 
 	if (-not (Start-Mount)) { Fail "cannot remount to check"; return }
 	try {
-		foreach ($name in @($script:UserHiddenA, $script:UserHiddenB)) {
+		foreach ($name in @($script:UserHiddenA, $script:UserHiddenB, $script:UserHiddenC, ($script:UserHiddenD + "\child.txt"))) {
 			$path = $TestRoot + "\" + $name
 			if (-not (Test-Path -LiteralPath $path)) {
 				Fail "$name was deleted by prune --apply (fuse_hidden_deleted = $($result.applied.fuse_hidden_deleted))"
@@ -256,6 +288,8 @@ function test_prune_apply_keeps_user_files_named_like_fuse_hidden {
 		}
 		Remove-Item -LiteralPath ($TestRoot + "\" + $script:UserHiddenA) -Force -ErrorAction SilentlyContinue
 		Remove-Item -LiteralPath ($TestRoot + "\" + $script:UserHiddenB) -Force -ErrorAction SilentlyContinue
+		Remove-Item -LiteralPath ($TestRoot + "\" + $script:UserHiddenC) -Force -ErrorAction SilentlyContinue
+		Remove-Item -LiteralPath ($TestRoot + "\" + $script:UserHiddenD) -Recurse -Force -ErrorAction SilentlyContinue
 	}
 	finally { Stop-Mount }
 	Pass

@@ -223,7 +223,7 @@ something a person should review. It cannot be given together with `--apply` (ex
 > **A failed connection is exit 1 too**, so to be sure that a 1 from `--check` means "there is rubbish", look at
 > the standard error as well (with `--json`, output that parses as JSON means the run itself succeeded).
 
-There are three targets, and all of them have the same shape of **"an abnormally terminated mount left something
+It removes two kinds of things, and both have the same shape of **"an abnormally terminated mount left something
 behind and nobody cleans it up"** (the design is in
 [handle-context.md, the Core design of stage C](design/handle-context.md)):
 
@@ -231,12 +231,43 @@ behind and nobody cleans it up"** (the design is in
 |---|---|---|
 | **Old rows in `{prefix}mounts`** | They are removed only on a clean exit, so they pile up with every `kill -9` | **Only the look of `status`** |
 | **Orphan data rows** | Stage C-2 keeps the body while it is open, so one is left if the daemon dies in the middle of that | It does not show in the namespace but **it counts towards `df`** |
-| **`.fuse_hidden*`** | The trace of a libfuse with `hard_remove = 0` letting an `unlink` of an open file escape | **The contents stay forever, and they show in other mounts' `ls` too** |
 
-> **The name of a `.fuse_hidden*` is matched strictly** - what libfuse creates is **`.fuse_hidden` plus 16 hex
-> digits**, and **only what matches that format** is a target. A name the user gave a file themselves, such as
-> `.fuse_hidden_notes.txt`, is **not treated as a remnant** (such a file is plainly visible in `ls` too).
-> The decision is concentrated in the same function as the enumeration side (`Api.IsLibfuseHidden`).
+### Names of unknown origin (`.fuse_hidden` + 16 hex digits) are only shown, never deleted (v0.2.3 onwards)
+
+libfuse turns an `unlink` of an open file into a rename to a name of `.fuse_hidden` plus 16 hex digits. When the mount
+ends abnormally, or when the last close does not reach the database, that file is left behind, contents and all.
+
+However, **the name alone cannot tell "something libfuse left" from "a name a user gave"** (copied from another FUSE
+environment, committed to git by mistake and so on). So `prune` **does not delete** a regular file of this format,
+**neither with `--apply` nor with `--force`**, and lists where it is in the form `pgfs:/dir/name`.
+**A real leftover of libfuse does not go away on its own either.** Until you check it and remove it by hand, it keeps
+counting towards the usage (`df`).
+
+- **A `pgfsctl` up to v0.2.2 decided by the name alone that these were leftovers and deleted them.** A user's file went,
+  contents and all; for a directory only its own row went, and the files in it could no longer be reached by path.
+  **Where an old `pgfsctl` is still around, do not run `prune --apply` with it.**
+- **They do not count in the exit code of `--check`.** An alarm for something that cannot be deleted would never stop
+  ringing. To see the number in monitoring, use `fuse_hidden_unverified` of `--json` (an old version does not have the key).
+- `fuse_hidden` of `--json`, and `applied.fuse_hidden_deleted` with `--apply`, are kept for compatibility and are always 0.
+- **Directories and symbolic links are not counted.** libfuse deflects only open files, so these always belong to a user.
+
+**How to check and remove them**
+
+The `/` after `pgfs:` is **the root of the mounted filesystem**, not the root of the OS. Replace `pgfs:` with the mount
+point. With the mount point `/mnt/pgfs` and `pgfs:/dir/.fuse_hidden0123456789abcdef` in the output:
+
+```bash
+cat /mnt/pgfs/dir/.fuse_hidden0123456789abcdef   # check the contents (ls does not show it on Linux, but the path can be read)
+rm  /mnt/pgfs/dir/.fuse_hidden0123456789abcdef   # remove it once you are sure it is not needed
+```
+
+- **Make sure nothing is using it before you remove it.** If the file is in use, its body disappears from under whoever is
+  using it. `pgfsctl status` tells which mounts are running, not whether a particular file is in use. The sure way is to
+  stop every mount, bring up just one, and remove the file with no other work going on in that mount.
+- **The output is as of the moment it was looked up.** After a rename or a move it points at another file.
+- **What is marked `[some characters are escaped]` cannot be named as printed.** A newline and the like are printed as
+  `\u000a`, and `\` as `\\`. Check the actual name of the parent directory.
+- **What is marked `[path unknown: ...]` cannot be reached by path.** Only the numbers of the inode and the parent are given.
 
 ### The safety valves (**the liveness decision differs per kind**)
 
@@ -246,8 +277,9 @@ behind and nobody cleans it up"** (the design is in
   treating a row from another host as alive**
   (below). **The lower bound is 600 seconds**, and a smaller value (0 and negative values included) is
   refused - a small value **treats mounts alive on other hosts as dead and removes the bodies they are using**.
-- **The side that removes data (the orphan data rows and the `.fuse_hidden*` files) is not touched at all if
-  even one mount is alive.** `--force` overrides that, but it is for use **after stopping every mount**.
+- **The side that removes data (the orphan data rows) is not touched at all if even one mount is alive.** `--force`
+  overrides that, but it is for use **after stopping every mount**. This protection is all that `--force` lifts; the names
+  of unknown origin (above) stay even with `--force`.
 - **When `{prefix}mounts` cannot be read (an existing filesystem that has not been migrated, say), the side
   that removes data is not touched even with `--force`.** Who is alive is unknown = "cannot be seen", not
   "there are none". Run the migration ([CHANGELOG.md](../CHANGELOG.md), the changes that require a migration)
@@ -318,7 +350,7 @@ reviewed (before, they could only be removed with SQL, and could not be cleared 
 - **`--forget-tombstone <mount_id>`** can be given more than once. **`--forget-tombstone all`** means every gravestone.
   The `mount_id` is in the red loss lines of `pgfsctl status` (and in each row of `--json`).
 - **The default is a dry run**: it only lists the gravestones it would remove. `--apply` removes them.
-- **Only gravestones are removed.** Old rows, orphan data and `.fuse_hidden*` are not touched in the same run (it is
+- **Only gravestones are removed.** Old rows and orphan data are not touched in the same run (it is
   not mixed with the ordinary cleanup). **If even one of the named ids is not a gravestone (a live row / an ordinary
   old row / an id that does not exist), nothing is removed and the exit code is 1** - a typo is not turned into
   "remove the correct ones only". The DELETE condition also contains "loss > 0", so no row other than a gravestone
@@ -336,7 +368,7 @@ pgfsctl prune                      # a dry run: see what is left behind
 pgfsctl prune --apply              # clean up (the data side is skipped if anything is live)
 pgfsctl prune --apply --force      # after stopping every mount, force the data side to be cleaned too
 pgfsctl prune --mounts-older-than 86400 --apply   # only rows in mounts older than a day
-pgfsctl prune --json               # machine-readable (dry_run / mounts / orphan_data / fuse_hidden / applied)
+pgfsctl prune --json               # machine-readable (dry_run / mounts / orphan_data / fuse_hidden_unverified / applied)
 pgfsctl prune --check -f /etc/pgfs.toml >/dev/null || echo "there is something to clean up"   # for monitoring
 pgfsctl prune --forget-tombstone all                 # list the gravestones (dry run)
 pgfsctl prune --forget-tombstone <mount_id> --apply  # remove a gravestone that has been reviewed

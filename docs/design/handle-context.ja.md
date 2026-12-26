@@ -579,7 +579,7 @@ libfuse が `.fuse_hidden` へ rename してしのいでいるのは、まさに
 
 | 残骸 | いまの状態 | 掃除の条件 |
 |---|---|---|
-| `.fuse_hidden*` (Linux) | `kill -9` で**中身ごと永久に残る**。他マウントの `ls` に出る | **段階 C 後は誰も作らない**ので一度きり。**いま開いているマウントがある間は消せない** |
+| `.fuse_hidden*` (Linux) | `kill -9` で**中身ごと永久に残る**。他マウントの `ls` に出る | ~~段階 C 後は誰も作らないので一度きり~~ → `hard_remove` を採らなかったので、いまも生まれる。**v0.2.3 から `prune` は消さず、場所を見せるだけ** |
 | 孤児 data 行 (O-3 の残骸) | 段階 C で生まれ得る | **どの inode からも参照されない** かつ **所有マウントが生きていない** |
 | `{prefix}mounts` の残骸 | `kill -9` のたびに溜まる (テストで 11 行溜まった)。**表示だけの害** | **heartbeat が切れている** かつ **喪失の墓標 (B-2) ではない** (as-built v0.2.2: 同じホストの行は pid の生存で判定し、**マウントの起動時にも同じホストの死んだ行を消す**。`status` は 10 分以上前の死んだ行を件数だけに畳む — [Pgfsctl.ja.md §prune](../Pgfsctl.ja.md)) |
 
@@ -692,7 +692,7 @@ metadata write-back 4 passed + 1 skip / control-plane 7/7。
 ### なぜ `hard_remove` を立てないか (①まで行って戻ってきた記録)
 
 **結論: `hard_remove = 1` は libfuse の高レベル API とは相性が悪い。** 立てない。
-代わりに **`.fuse_hidden*` を列挙から外す** (下 §代案 H) + **残骸は `pgfsctl prune` で掃除する**。
+代わりに **`.fuse_hidden*` を列挙から外す** (下 §代案 H) + 残骸は `pgfsctl prune` で掃除する (**v0.2.3 からは場所を見せるだけ**)。
 
 **次に誰かが同じ道を通る** (`.fuse_hidden` を見て「pgfs 自身で消せるのでは」と思うのは自然) ので、
 **どこまで行って何で戻ったか**を残す。
@@ -720,7 +720,7 @@ metadata write-back 4 passed + 1 skip / control-plane 7/7。
 
 #### 代案 H — `.fuse_hidden*` を列挙から外す (採用)
 
-- **[Api.IsLibfuseHidden](../../src/core/src/Api/Api.cs) で判定し、`ListChildren` から外す。**
+- **[Api.MayBeLibfuseHidden](../../src/core/src/Api/Api.cs) (v0.2.2 までは `IsLibfuseHidden`) で判定し、`ListChildren` から外す。**
   **当時は Core に置いて両 OS に効かせた** — 実害は「**他マウントの `ls` に出る**」ことで、その他マウントには
   Windows も含まれるため。
 
@@ -736,6 +736,7 @@ metadata write-back 4 passed + 1 skip / control-plane 7/7。
 - **判定は libfuse の書式に厳密に合わせる** (`.fuse_hidden` + **16 桁の 16 進**)。接頭辞だけで弾くと
   **利用者が作った `.fuse_hidden...` という名前まで消える**。
 - **`kill -9` の永久残骸は [`pgfsctl prune`](../Pgfsctl.ja.md) が担当**する (C-3 で入った)。
+  **→ v0.2.3 で変えた: `prune` は場所を見せるだけで消さない** ([namespace-policy.ja.md §v0.2.3 の変更](namespace-policy.ja.md))。
 
 **代償 (doc に書く)** — **変更後は Linux にだけ残る**:
 
@@ -768,10 +769,14 @@ metadata write-back 4 passed + 1 skip / control-plane 7/7。
 DISTINCT を別々に引いて手元で差を取る**。同じ制約は実測で踏んでいる (inode 同士の join でも
 `the query contains a join that requires repartitioning`)。prune は管理コマンドなので往復 2 回で足りる。
 
-**`Apply` は `.fuse_hidden*` の inode を消したあとに data 側だけ再スキャンする。** 消した瞬間に
+(v0.2.2 まで) **`Apply` は `.fuse_hidden*` の inode を消したあとに data 側だけ再スキャンする。** 消した瞬間に
 その実体が孤児になるので、**同じ実行で拾えないと 2 回撃つ必要が出る**ため。inode を先に消すのは、
 途中で落ちたときに「名前はあるのに実体が無い」行を残さないため ([data-id-lifecycle.ja.md](data-id-lifecycle.ja.md)
 が直した不具合と同じ形)。
+
+> **v0.2.3 で変わった**: `.fuse_hidden*` は `prune` の削除対象から外した。名前だけでは利用者のファイルと区別できず、
+> 実際に消えることを確かめたためである。inode を消す経路が無くなったので、`Apply` の再スキャンも無くした。
+> 理由と決定は [namespace-policy.ja.md §v0.2.3 の変更](namespace-policy.ja.md)。
 
 **実機確認 (2026-09-21・pgsql_server の `pgfs` スキーマ)**:
 
@@ -832,7 +837,7 @@ O-3 は inode 行を消すので **`st_size` の置き場が無くなり**、DB 
 | 残骸 | live 判定 |
 |---|---|
 | `{prefix}mounts` の行 (**表示だけの害**) | heartbeat 切れ + 墓標でないこと。**猶予を長めに取る** |
-| 孤児 data / `.fuse_hidden*` (**データを消す**) | **`{prefix}mounts` の行が存在しないこと**を条件にする (heartbeat の新旧では判断しない)。同一ホストなら **pid の生存**も見る |
+| 孤児 data (**データを消す**。`.fuse_hidden*` は v0.2.3 から消さない) | **`{prefix}mounts` の行が存在しないこと**を条件にする (heartbeat の新旧では判断しない)。同一ホストなら **pid の生存**も見る |
 
 **「表示だけの害」である `mounts` の掃除のために、データを消す側の判断材料を壊さない。**
 

@@ -189,6 +189,50 @@ real harm at the time.**
    `IsLibfuseHidden` **decides on the format alone and does not distinguish who created it.** **That shape
    was not evaluated at the time.**
 
+## The change in v0.2.3 - a name of unknown origin is not deleted
+
+The shape that point 2 above says "was not evaluated at the time" really happened. 16 files named `.fuse_hidden` plus 16
+hex digits, born in another FUSE environment, disappeared from the listing on Linux in the pgfs they were copied to. That
+**`pgfsctl prune` deletes them, contents and all**, was confirmed by running the tests against a build before the fix (Linux
+and Windows). For a **directory** of the same format only the inode row went, and the subtree in it was left without a parent.
+
+**What was decided**
+
+| The target | The listing (Linux) | `prune` |
+|---|---|---|
+| A **regular file** that matches the format | Hidden, as before | **Not deleted** (not even with `--force`). Shown with its location. Not counted in the exit code of `--check` |
+| **Anything but a regular file** (a directory, a symlink), even when it matches the format | **Not hidden** | Not counted |
+
+- A directory and a symlink can be left out because **libfuse deflects only a node whose open count is 1 or more**. Only
+  open and create raise that count, and opendir does not (confirmed in the source of libfuse 3.10.2 / 3.18.2). The
+  decision needs no guessing.
+- The decision is gathered in `Api.MayBeLibfuseHidden(name, mode)`. **It compares the whole type field** - `Mode.IsFile`
+  looks only at the `S_IFREG` bit, so it is also true for a symlink (0120000).
+- **No option to delete one by name was made.** Path resolution does not hide them, so an ordinary `rm` on the exact path
+  removes them (that it does, and that the hard links are recounted, is covered by a test; the same removal path writes the
+  audit row).
+- The location is printed as `pgfs:/dir/name`. A plain `/dir/name` pasted into `rm` would point at the root of the OS and
+  could delete another file of the same name.
+- What is hidden from the listing is **only the children read from the database**. The children held back by the metadata
+  write-back are added after that, so they are visible until they are written out. The order is an old one and will be
+  settled together with a way to tell them apart.
+- **What remains**: a regular file a user gave a name of the same format is still missing from the listing on Linux.
+  Something that proves it is a real leftover is needed, so it is left to the next version.
+
+**The prospect of telling them apart in the next version (not implemented, not verified)**
+
+- What libfuse deflects reaches the callback with the same arguments as a user's rename, so the arguments alone cannot tell
+  them apart. But **"within one request, a getattr of the destination gives ENOENT, then a rename to that name" happens
+  only when libfuse deflects**. The start will be a prototype that takes the boundary of a request from the public API
+  (`fuse_session_process_buf`). **The private structures of libfuse are not read** (when their layout changes, it could
+  crash before the comparison).
+- For an overwriting request the deflecting rename and the real rename arrive one after the other, so it has to be confirmed
+  that **only the deflecting one** gets the mark.
+- The mark is valid only when all four of the inode's id, parent, name and `updated_at` match. When an old version renames
+  it without knowing about the mark, `updated_at` changes, so an old mark does not come back to life.
+- **That there is a mark and that it may be deleted automatically are decided separately.** The registry keeps no record of a
+  mount that exited cleanly, so the table alone cannot rule out that an old version touched it in the past.
+
 ## The lines that must not be crossed (earlier decisions; stepping over them breaks things)
 
 - **Do not hide it from `GetByPath` (path resolution).** Removing it there makes **the very mount keeping

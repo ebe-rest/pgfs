@@ -91,11 +91,11 @@ public static class StatusCommand
 			}
 			PrintLossRows(mounts);
 			// **Say it in one line only when there is something to clean up** (v0.2.2). Only the cheap things are
-			// counted (the registry rows). Orphaned data and .fuse_hidden* need data / inode matching, which is heavy,
-			// so status does not count them (the GUI calls status every 3 seconds).
+			// counted (the registry rows). Orphaned data needs data / inode matching, which is heavy, so status does
+			// not count it (the GUI calls status every 3 seconds).
 			if (notLive + tombstones > 0) {
 				Console.WriteLine();
-				Console.WriteLine($"  can be cleaned up: rows not alive {notLive} / tombstones {tombstones} -> check with `pgfsctl prune` (it also counts orphaned data and .fuse_hidden*)");
+				Console.WriteLine($"  can be cleaned up: rows not alive {notLive} / tombstones {tombstones} -> check with `pgfsctl prune` (it also counts orphaned data)");
 			}
 		}
 		PrintLayer3(mounts);

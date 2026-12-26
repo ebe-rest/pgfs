@@ -20,9 +20,10 @@ using Utility;
 ///     daemon dies in the middle, a data row nobody references is left behind**. It does not appear in the
 ///     namespace, but it does count towards <c>df</c>.</item>
 ///   <item><b><c>.fuse_hidden*</c></b>: the trace left when libfuse with <c>hard_remove = 0</c> turned an
-///     unlink-while-open into a rename. **A <c>kill -9</c> of the daemon leaves it, content and all,
-///     forever, and it shows up in the ls of other mounts too.** Once stage C-2 is in, **nobody creates
-///     them any more**, so a one-time cleanup is enough.</item>
+///     unlink-while-open into a rename. It is left behind, content and all, when the daemon is killed with
+///     <c>kill -9</c> or when the unlink at the last close did not reach the database.
+///     **The name alone cannot tell it from a user's file, so it is only shown and never deleted** (v0.2.3,
+///     <see cref="ScanUnverifiedHidden"/>).</item>
 /// </list>
 ///
 /// <para>
@@ -31,10 +32,10 @@ using Utility;
 /// </para>
 /// <list type="bullet">
 ///   <item>A <c>mounts</c> row (**whose only harm is cosmetic**) is removed once its heartbeat is old enough.</item>
-///   <item>**The side that deletes data** (orphaned data, <c>.fuse_hidden*</c>) requires that **no live mount
-///     exists at all**. Judging by heartbeat age alone and deleting the rows first would make **a live mount
-///     that merely lost its heartbeat to a database problem** invisible to the next run, cascading into
-///     deleting a body that is still in use.</item>
+///   <item>**The side that deletes data** (orphaned data) requires that **no live mount exists at all**.
+///     Judging by heartbeat age alone and deleting the rows first would make **a live mount that merely lost
+///     its heartbeat to a database problem** invisible to the next run, cascading into deleting a body that
+///     is still in use.</item>
 /// </list>
 ///
 /// <para>
@@ -91,7 +92,7 @@ public sealed class PruneAdmin
 		var report = new PruneReport { MountsGraceSeconds = mountsGraceSeconds };
 		this.ScanMounts(report);
 		this.ScanOrphanData(report);
-		this.ScanFuseHidden(report);
+		this.ScanUnverifiedHidden(report);
 		return report;
 	}
 
@@ -258,36 +259,65 @@ public sealed class PruneAdmin
 	}
 
 	/// <summary>
-	/// Collects the traces libfuse leaves when it turns an unlink-while-open into a rename (<c>.fuse_hidden*</c>).
+	/// Collects the rows for which **the name alone cannot decide whether libfuse deflected them or a user made
+	/// them** (**they are not deleted**; v0.2.3).
+	/// <para>
+	/// Up to v0.2.2 the name <c>.fuse_hidden</c> plus 16 hex digits was enough to call it a leftover and delete it.
+	/// A file a user had given such a name **disappeared, content and all**, and for a directory only the inode row
+	/// went, so **the subtree in it could no longer be reached**. As long as the database holds nothing that proves
+	/// it is a leftover, the location is shown and the decision is left to a person (an ordinary <c>rm</c> on the
+	/// exact path removes it).
+	/// </para>
 	/// <para>
 	/// <b>The SQL only does a coarse pre-filter; the accept/reject decision is funnelled through
-	/// <see cref="Api.IsLibfuseHidden"/>.</b>
-	/// Deleting on a prefix match alone would take **an ordinary file the user created themselves, such as
-	/// <c>.fuse_hidden_notes.txt</c>**, content and all. **The listing side
-	/// (<see cref="Api.IsLibfuseHidden"/>) tests strictly and does not hide such a file**, so it is plainly
-	/// visible in <c>ls</c> = **something the user can see would disappear**.
-	/// The cause was having the test in two places, so **the deleting side now uses the same function as the
-	/// listing side**.
-	/// </para>
-	/// <para>
-	/// <c>_</c> is a LIKE wildcard, so an <c>ESCAPE</c> is added too. Without it the pattern would also match
-	/// <c>.fuseAhidden...</c> (the strict test below would reject it, but there is no point pulling it out of
-	/// the database).
+	/// <see cref="Api.MayBeLibfuseHidden"/></b> (the same function as the listing side).
+	/// <c>_</c> is a LIKE wildcard, so an <c>ESCAPE</c> is added.
 	/// </para>
 	/// </summary>
-	private void ScanFuseHidden(PruneReport report) {
-		var sql = $"SELECT id, parent_id, name, st_size FROM {this.QualifiedTable("inode")} WHERE name LIKE @pattern ESCAPE '\\' ORDER BY id";
+	private void ScanUnverifiedHidden(PruneReport report) {
+		var sql = $"SELECT id, parent_id, name, st_mode, st_size FROM {this.QualifiedTable("inode")} WHERE name LIKE @pattern ESCAPE '\\' ORDER BY id";
 		var rows = Pg.Query<dynamic>(this.connectionString, sql, new { pattern = @".fuse\_hidden%" }).ToList();
+		// Many rows can share a parent, so the path of a parent is reused within one scan.
+		var parentPaths = new Dictionary<long, string?>();
 		foreach (var row in rows) {
-			// **Anything that does not match libfuse's format (prefix plus 16 hex digits) is a user file.** Leave it alone.
-			if (!Api.IsLibfuseHidden((string)row.name)) { continue; }
-			report.FuseHidden.Add(new PruneInode {
+			if (!Api.MayBeLibfuseHidden((string)row.name, (int)row.st_mode)) { continue; }
+			var parentId = (long)row.parent_id;
+			if (!parentPaths.TryGetValue(parentId, out string? parentPath)) {
+				parentPath = this.ResolveDirectoryPath(parentId);
+				parentPaths[parentId] = parentPath;
+			}
+			report.UnverifiedHidden.Add(new PruneInode {
 				Id = (long)row.id,
-				ParentId = (long)row.parent_id,
+				ParentId = parentId,
 				Name = (string)row.name,
 				Size = (long)row.st_size,
+				ParentPath = parentPath,
 			});
 		}
+	}
+
+	/// <summary>
+	/// Builds the path of a directory within the filesystem by following the parents up to the root (always ends in
+	/// <c>/</c>). **null when a parent is missing or there is a cycle** - a fragment known only half way is not made to
+	/// look like a complete path.
+	/// </summary>
+	private string? ResolveDirectoryPath(long directoryId) {
+		var names = new List<string>();
+		var visited = new HashSet<long>();
+		var current = directoryId;
+		// For the root both id and parent_id are 0. It ends here, **before the cycle test**.
+		while (current != 0) {
+			if (!visited.Add(current)) { return null; }
+			var row = Pg.Query<dynamic>(
+				this.connectionString,
+				$"SELECT parent_id, name FROM {this.QualifiedTable("inode")} WHERE id = @id",
+				new { id = current }).FirstOrDefault();
+			if (row == null) { return null; }
+			names.Add((string)row.name);
+			current = (long)row.parent_id;
+		}
+		names.Reverse();
+		return "/" + string.Concat(names.Select(name => name + "/"));
 	}
 
 	/// <summary>
@@ -308,7 +338,7 @@ public sealed class PruneAdmin
 		// **When the registry cannot be read, nobody knows who is alive.** An empty `LiveMounts` means "cannot be
 		// seen", not "there are none", so **the data-deleting side is left alone even with `force`**. The typical
 		// case is a v0.1.0 filesystem mounted by v0.2.0 without migrating `{prefix}mounts`; firing there would
-		// **remove the bodies and the `.fuse_hidden*` files that running mounts have open**.
+		// **remove the bodies that running mounts have open**.
 		if (!report.MountsTablePresent) {
 			result.SkippedBecauseUnknown = true;
 			return result;
@@ -317,23 +347,9 @@ public sealed class PruneAdmin
 			result.SkippedBecauseLive = true;
 			return result;
 		}
-		foreach (var inode in report.FuseHidden) {
-			// **The inode row goes first.** Deleting the data first would, if this died halfway, leave a row
-			// that has a name but no body, and reads would return NUL bytes - the same shape of bug that
-			// docs/data-id-lifecycle.md fixed.
-			result.FuseHiddenDeleted += Pg.Execute(
-				this.connectionString,
-				$"DELETE FROM {this.QualifiedTable("inode")} WHERE parent_id = @parent AND id = @id",
-				new { parent = inode.ParentId, id = inode.Id });
-		}
-		// **The data behind the <c>.fuse_hidden*</c> entries just deleted is orphaned as of this point.**
-		// To catch it in the same run, only the data side is scanned again and the result is deleted together
-		// with what the first scan found.
-		var after = new PruneReport();
-		this.ScanOrphanData(after);
-		var targets = new HashSet<long>(report.OrphanDataIds);
-		foreach (var id in after.OrphanDataIds) { targets.Add(id); }
-		foreach (var dataId in targets) {
+		// **The names of unknown origin (UnverifiedHidden) are left alone** (even with force). All that force lifts is
+		// the protection of live mounts.
+		foreach (var dataId in report.OrphanDataIds) {
 			// Removed range by range (so that a statement does not pass the command timeout on a large orphan; v0.2.3).
 			using (var conn = Pg.OpenConnection(this.connectionString)) {
 				ChunkDelete.DeleteAfter(conn, null, this.QualifiedTable("data_chunk"), dataId, -1);
@@ -361,9 +377,15 @@ public sealed class PruneReport
 
 	public List<long> OrphanDataIds { get; set; } = new();
 	public long OrphanDataBytes { get; set; }
-	public List<PruneInode> FuseHidden { get; } = new();
 
-	public bool IsEmpty => this.StaleMounts.Count == 0 && this.OrphanDataIds.Count == 0 && this.FuseHidden.Count == 0;
+	/// <summary>
+	/// The rows for which the name alone cannot decide whether libfuse deflected them or a user made them (**not
+	/// deleted**). Not counted in <see cref="IsEmpty"/> either - counting them would make <c>--check</c> ring forever
+	/// over a single thing that cannot be deleted.
+	/// </summary>
+	public List<PruneInode> UnverifiedHidden { get; } = new();
+
+	public bool IsEmpty => this.StaleMounts.Count == 0 && this.OrphanDataIds.Count == 0;
 }
 
 /// <summary>One <c>{prefix}mounts</c> row as seen by `prune`.</summary>
@@ -377,20 +399,22 @@ public sealed class PruneMount
 	public int UnflushedLoss { get; set; }
 }
 
-/// <summary>An inode row as seen by `prune` (<c>.fuse_hidden*</c>).</summary>
+/// <summary>An inode row as seen by `prune` (a <c>.fuse_hidden*</c> of unknown origin).</summary>
 public sealed class PruneInode
 {
 	public long Id { get; set; }
 	public long ParentId { get; set; }
 	public string Name { get; set; } = "";
 	public long Size { get; set; }
+
+	/// <summary>The path of the parent directory within the filesystem (ends in <c>/</c>). **null when the parents cannot be followed to the root.**</summary>
+	public string? ParentPath { get; set; }
 }
 
 /// <summary>The result of `prune --apply`.</summary>
 public sealed class PruneResult
 {
 	public int MountsDeleted { get; set; }
-	public int FuseHiddenDeleted { get; set; }
 	public int OrphanDataDeleted { get; set; }
 
 	/// <summary>A live mount existed, so **the data-deleting side was skipped**.</summary>

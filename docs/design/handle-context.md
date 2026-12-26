@@ -652,7 +652,7 @@ up"**.
 
 | The remnant | The state today | The condition for cleaning it |
 |---|---|---|
-| `.fuse_hidden*` (Linux) | A `kill -9` leaves it **forever, contents and all**. It appears in another mount's `ls` | **After stage C nobody creates them**, so it is a one-off. **It cannot be removed while a mount currently has it open** |
+| `.fuse_hidden*` (Linux) | A `kill -9` leaves it **forever, contents and all**. It appears in another mount's `ls` | ~~After stage C nobody creates them, so it is a one-off~~ -> `hard_remove` was not taken, so they are still born today. **From v0.2.3 on `prune` does not delete them and only shows where they are** |
 | Orphan data rows (the remnants of O-3) | They can be born in stage C | **Referenced by no inode** and **the owning mount is not alive** |
 | The remnants in `{prefix}mounts` | They accumulate with every `kill -9` (11 rows accumulated during testing). **The harm is only cosmetic** | **The heartbeat has stopped** and **it is not a loss gravestone (B-2)** (as-built v0.2.2: a row of the same host is decided by the liveness of its pid, and **a mount also removes the dead rows of its own host at startup**. `status` folds dead rows older than 10 minutes into a count - [Pgfsctl.md, the prune section](../Pgfsctl.md)) |
 
@@ -774,8 +774,8 @@ metadata write-back 4 passed + 1 skip / control-plane 7/7.
 ### Why `hard_remove` is not raised (the record of going as far as (1) and coming back)
 
 **The conclusion: `hard_remove = 1` does not go with libfuse's high-level API.** It is not raised.
-Instead, **`.fuse_hidden*` is removed from the enumeration** (alternative H below) plus **the remnants are
-cleaned up with `pgfsctl prune`**.
+Instead, **`.fuse_hidden*` is removed from the enumeration** (alternative H below) plus the remnants are
+cleaned up with `pgfsctl prune` (**from v0.2.3 on it only shows where they are**).
 
 **Somebody will go down the same road next** (seeing `.fuse_hidden` and thinking "surely pgfs can remove this
 itself" is natural), so **how far it went and what turned it back** is recorded.
@@ -805,8 +805,8 @@ that far now**.
 
 #### Alternative H - removing `.fuse_hidden*` from the enumeration (taken)
 
-- **The decision is in [Api.IsLibfuseHidden](../../src/core/src/Api/Api.cs) and they are removed from
-  `ListChildren`.** **At the time it was put in Core and made effective on both operating systems** - the real
+- **The decision is in [Api.MayBeLibfuseHidden](../../src/core/src/Api/Api.cs) (`IsLibfuseHidden` up to v0.2.2) and
+  they are removed from `ListChildren`.** **At the time it was put in Core and made effective on both operating systems** - the real
   harm is **appearing in another mount's `ls`**, and those other mounts include Windows.
 
   > **⚠ It changed. It now hides them only on Linux (FUSE).** `Api.HideLibfuseLeftovers`
@@ -825,6 +825,8 @@ that far now**.
   prefix alone would **also remove a name of the user's own such as `.fuse_hidden...`**.
 - **The permanent remnants of a `kill -9` are handled by [`pgfsctl prune`](../Pgfsctl.md)** (which went in with
   C-3).
+  **-> Changed in v0.2.3: `prune` only shows where they are and does not delete them**
+  ([namespace-policy.md, the change in v0.2.3](namespace-policy.md)).
 
 **The price (written into the documents)** - **after the change it remains only on Linux**:
 
@@ -862,10 +864,15 @@ the DISTINCT of `inode.data_id` separately and taking the difference locally**. 
 practice (even a join between inodes gives `the query contains a join that requires repartitioning`). prune is an
 administrative command, so two round trips are fine.
 
-**`Apply` rescans the data side after removing the inodes of the `.fuse_hidden*` files.** Those bodies become
+(Up to v0.2.2) **`Apply` rescans the data side after removing the inodes of the `.fuse_hidden*` files.** Those bodies become
 orphans the moment they are removed, so **not catching them in the same run would mean having to fire it twice**.
 The inodes go first so that being interrupted does not leave a row of "there is a name but no body"
 (the same shape as the defect [data-id-lifecycle.md](data-id-lifecycle.md) fixed).
+
+> **Changed in v0.2.3**: `.fuse_hidden*` is no longer among what `prune` deletes. The name alone cannot tell it from a
+> user's file, and it was confirmed that such a file really is deleted. With the path that deletes inodes gone, the
+> rescan in `Apply` went too. The reasons and the decision are in
+> [namespace-policy.md, the change in v0.2.3](namespace-policy.md).
 
 **Confirmed on real hardware (the server's `pgfs` schema)**:
 
@@ -928,7 +935,7 @@ prune, which cascades into removing "orphan data that is in use".**
 | The remnant | The liveness decision |
 |---|---|
 | A `{prefix}mounts` row (**cosmetic harm only**) | The heartbeat has stopped plus it is not a gravestone. **A generous grace period** |
-| Orphan data / `.fuse_hidden*` (**it removes data**) | The condition is **that no `{prefix}mounts` row exists** (not judged on how old the heartbeat is). On the same host, **the liveness of the pid** is looked at too |
+| Orphan data (**it removes data**; `.fuse_hidden*` is not deleted from v0.2.3 on) | The condition is **that no `{prefix}mounts` row exists** (not judged on how old the heartbeat is). On the same host, **the liveness of the pid** is looked at too |
 
 **Do not damage the evidence the data-removing side relies on, for the sake of cleaning up `mounts`, whose harm
 is cosmetic only.**

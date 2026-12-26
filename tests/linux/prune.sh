@@ -8,7 +8,8 @@
 #   - **the default is a dry run** - it only counts and nothing is deleted
 #   - **the gravestones (the rows that recorded a loss) are not deleted** - they are kept to tell the operator (B-2)
 #   - **the live gate** - with even one live mount around, **the data side is left alone**
-#   - stale mounts rows are deleted / orphan data is deleted / `.fuse_hidden*` is deleted
+#   - stale mounts rows are deleted / orphan data is deleted
+#   - **`.fuse_hidden<16 hex digits>` is not deleted** - the name alone cannot tell it from a user's file (v0.2.3)
 #
 # ⚠ **"the gravestones survive" and "the live gate" break silently, so they get the most attention.**
 #   The first looks like nobody would mind if it went, but **the record of the loss goes with it** = the
@@ -64,14 +65,20 @@ print('' if d is None else d)
 " "$1"; }
 
 umount_all() {
-	if mountpoint -q "$MNT" 2>/dev/null; then fusermount3 -u "$MNT" 2>/dev/null; fi
+	# **A fusermount3 -u right after mounting can fail with EBUSY** (as in startup.sh). A single shot would wait 60
+	# seconds with the mount still up and then move on, and a test that assumes "nobody is running" would run with a
+	# live mount. Fire it again.
 	local i=0
-	while [ $i -lt 600 ]; do pgrep -u "$(id -u)" -x mount.pgfs >/dev/null 2>&1 || return 0; sleep 0.1; i=$((i+1)); done
+	while [ $i -lt 600 ]; do
+		if [ $((i % 10)) -eq 0 ] && mountpoint -q "$MNT" 2>/dev/null; then fusermount3 -u "$MNT" 2>/dev/null; fi
+		pgrep -u "$(id -u)" -x mount.pgfs >/dev/null 2>&1 || return 0
+		sleep 0.1; i=$((i+1))
+	done
 	return 1
 }
 mount_fs() {
 	mkdir -p "$MNT" 2>/dev/null
-	"$BIN/mount.pgfs" --setting-file "$SETTING_FILE" --mount-point "$MNT" >/dev/null 2>&1
+	"$BIN/mount.pgfs" --setting-file "$SETTING_FILE" --mount-point "$MNT" >/dev/null 2>&1 || return 1
 	local i=0
 	while [ $i -lt 100 ]; do mountpoint -q "$MNT" 2>/dev/null && return 0; sleep 0.1; i=$((i+1)); done
 	return 1
@@ -476,14 +483,19 @@ test_prune_refuses_data_without_mounts_table() {
 	#   running mounts were using. Here the table is renamed temporarily to make that state (**always put back**).
 	umount_all
 	drop_dead_rows
-	make_orphan_data || { fail "cannot make artificial orphan data"; return; }
+	mount_fs || { fail "mount"; return; }
+	new_hidden_dir || { fail "cannot create the dedicated directory"; return; }
+	local d="$NEW_DIR"; printf 'NOTABLE' > "$d/$HID_A"; sleep 0.5
+	umount_all || { fail "cannot unmount"; return; }
+	make_orphan_data || { fail "could not create the artificial orphan data"; return; }
 	local moved="${PREFIX}mounts_prunetest"
 	q "alter table ${SCHEMA}.${PREFIX}mounts rename to ${moved}" >/dev/null
 	if [ "$(q "select to_regclass('${SCHEMA}.${PREFIX}mounts') is null" | head -1)" != "t" ]; then
 		skip "could not rename the mounts table temporarily (the test's premise no longer holds)"
 		return
 	fi
-	local skipped; skipped=$(prune --apply --force | jval applied.skipped_because_unknown)
+	local json skipped unverified; json=$(prune --apply --force)
+	skipped=$(echo "$json" | jval applied.skipped_because_unknown); unverified=$(echo "$json" | jval fuse_hidden_unverified)
 	local still_there=1
 	orphan_row_exists || still_there=0
 	q "alter table ${SCHEMA}.${moved} rename to ${PREFIX}mounts" >/dev/null
@@ -499,6 +511,11 @@ test_prune_refuses_data_without_mounts_table() {
 		fail "the reason for skipping the data side is not returned (skipped_because_unknown=$skipped)"
 		return
 	fi
+	# Even without the registry, a name of unknown origin is shown and is not deleted (v0.2.3).
+	if [ -z "$unverified" ] || [ "$unverified" -lt 1 ]; then fail "without the registry the names of unknown origin are not shown ('$unverified')"; return; fi
+	mount_fs || { fail "remount"; return; }
+	if [ "$(cat "$d/$HID_A" 2>/dev/null)" != "NOTABLE" ]; then fail "--force without the registry damaged a user's file"; return; fi
+	clean_hidden || { fail "cannot clean up"; return; }
 	pass
 }
 
@@ -552,10 +569,11 @@ test_prune_removes_orphan_data_when_idle() {
 test_prune_keeps_user_named_fuse_hidden() {
 	# **prune must not delete a file the user created themselves that happens to be named `.fuse_hidden...`.**
 	#
-	# The enumerating side (`Api.IsLibfuseHidden`) checks "the prefix plus **16 hex digits**" strictly, so all
+	# The enumerating side (`Api.MayBeLibfuseHidden`) checks "the prefix plus **16 hex digits**" strictly, so all
 	# three below **show up perfectly normally in `ls`**. If the deleting side only matches the prefix,
 	# **something visible disappears along with its contents** (inode -> orphan data -> chunk. Not even an audit row is left).
 	umount_all
+	local base; base=$(prune | jval fuse_hidden_unverified)
 	mount_fs || { fail "mount"; return; }
 	local d="$MNT/prunetest"
 	rm -rf "$d" 2>/dev/null; mkdir -p "$d"
@@ -566,16 +584,17 @@ test_prune_keeps_user_named_fuse_hidden() {
 	sleep 0.5
 	umount_all
 
-	# It **must not even be enumerated** at the dry-run stage (what is shown is what gets deleted, so this is the entrance).
-	local listed; listed=$(prune | jval fuse_hidden)
-	if [ "$listed" != "0" ]; then
-		fail "a user's file was enumerated as a .fuse_hidden leftover (count=$listed / expected 0)"
+	# A name of a different format is **not counted as of unknown origin either** (`fuse_hidden` is always 0 from v0.2.3 on,
+	# so this is the one to look at).
+	local listed; listed=$(prune | jval fuse_hidden_unverified)
+	if [ -z "$base" ] || [ "$listed" != "$base" ]; then
+		fail "a user's file of a different format was counted as of unknown origin ('$base' -> '$listed')"
 		return
 	fi
 	# * **Check explicitly that `--apply` was not skipped by the live gate.**
 	#   prune **skips the whole data-deleting side when even one live mount is around**, so measuring while
 	#   still mounted would make **even a pre-fix build report "the files survived" = green** (zero detection power).
-	#   The dry-run enumeration check above is the real detector, but to make the "the contents survived"
+	#   The count of unknown origin above is the first detector, and to make the "the contents survived"
 	#   below mean something, this confirms it was not skipped.
 	local skipped; skipped=$(prune --apply --json | jval applied.skipped_because_live)
 	if [ "$skipped" != "False" ] && [ "$skipped" != "false" ]; then
@@ -600,46 +619,258 @@ test_prune_keeps_user_named_fuse_hidden() {
 	pass
 }
 
-test_prune_removes_fuse_hidden_right_after_kill() {
-	# **Actually create** a `.fuse_hidden*` leftover and check that it is deleted.
-	# **Only Linux can create one** (because libfuse renames with hard_remove = 0).
-	umount_all
+# ----- v0.2.3: do not delete a `.fuse_hidden<16 hex digits>` whose origin the name alone does not tell -----
+
+# **Narrow down to the one pid of the mount this script brought up** (a mount.pgfs of our own uid with $MNT among its
+# arguments). Settling for "the first pid" could `kill -9` an unrelated process on another mount point. When it cannot be
+# narrowed down to one, return nothing (the caller then stops without killing).
+own_mount_pid() {
+	local p found="" n=0
+	for p in $(pgrep -u "$(id -u)" -x mount.pgfs); do
+		if tr '\0' '\n' < "/proc/$p/cmdline" 2>/dev/null | grep -qxF -- "$MNT"; then found="$p"; n=$((n+1)); fi
+	done
+	if [ "$n" = "1" ]; then echo "$found"; fi
+}
+check_rc() { "$BIN/pgfsctl" prune --check --json -c "$CONN" -s "$SCHEMA" >/dev/null 2>&1; echo $?; }
+
+# **Clean up only what this script newly made.** Names of this format do not show up in a listing on Linux, so deciding
+# that a fixed name is "left over from last time" and deleting it could take a user's file nobody saw. The dedicated
+# directory is made with mktemp every time, and the one file directly under the root gets a random name created
+# exclusively (when it already exists, fail without touching it).
+HID_A=".fuse_hidden0000000500000001"
+HID_B=".fuse_hidden0123456789abcdef"
+HID_C=".fuse_hidden00000005000000ff"
+HID_DIR=".fuse_hidden0000000600000001"
+HID_LINK=".fuse_hidden0000000600000002"
+HID_DANGLING=".fuse_hidden0000000600000003"
+declare -a MY_DIRS=() MY_ROOT_FILES=()
+NEW_DIR=""
+new_hidden_dir() {
+	NEW_DIR=$(mktemp -d "$MNT/prunetest087.XXXXXXXX") || return 1
+	MY_DIRS+=("${NEW_DIR#"$MNT"/}")
+}
+ROOT_NAME=""
+new_hidden_root_file() {
+	ROOT_NAME=".fuse_hidden$(od -An -N8 -tx1 /dev/urandom | tr -d ' \n')"
+	if [ -e "$MNT/$ROOT_NAME" ] || [ -L "$MNT/$ROOT_NAME" ]; then return 1; fi
+	( set -C; printf '%s' "$1" > "$MNT/$ROOT_NAME" ) 2>/dev/null || return 1
+	MY_ROOT_FILES+=("$ROOT_NAME")
+}
+# A recursive removal goes through the listing and leaves the hidden names behind. **Remove them by their exact path
+# first**, then the parent. Every path to remove is written with `${variable:?}` so that an empty variable never points at
+# the root (it stops before rm).
+clean_hidden() {
+	local rel d
+	mountpoint -q "$MNT" 2>/dev/null || return 1
+	for rel in ${MY_ROOT_FILES[@]+"${MY_ROOT_FILES[@]}"}; do rm -f -- "${MNT:?}/${rel:?}"; done
+	for rel in ${MY_DIRS[@]+"${MY_DIRS[@]}"}; do
+		d="${MNT:?}/${rel:?}"
+		[ -d "$d" ] || continue
+		rm -f -- "${d:?}/${HID_A:?}" "${d:?}/${HID_B:?}" "${d:?}/${HID_C:?}" "${d:?}/données/été/${HID_A:?}" 2>/dev/null
+		rm -f -- "${d:?}/"$'a\nb'"/${HID_A:?}" "${d:?}/"'a\u000ab'"/${HID_A:?}" 2>/dev/null
+		rm -rf -- "${MNT:?}/${rel:?}" 2>/dev/null
+		if [ -e "$d" ]; then return 1; fi
+	done
+	MY_DIRS=(); MY_ROOT_FILES=()
+}
+
+# **Did the side that deletes data really run in this `--apply`?** If it was skipped, "it survived" means nothing (zero
+# detection power). A missing registry shows in a different flag from a live mount, so look at both. An independent orphan
+# is prepared as well, and its disappearance is checked too.
+APPLY_ERR=""
+apply_really_ran() {
+	local json rc pair key want got
+	APPLY_ERR=""
+	make_orphan_data || { APPLY_ERR="cannot create the orphan data (a precondition)"; return 1; }
+	json=$(prune "$@"); rc=$?
+	if [ "$rc" != "0" ]; then APPLY_ERR="prune $* exits $rc"; return 1; fi
+	for pair in dry_run=False applied.skipped_because_live=False applied.skipped_because_unknown=False fuse_hidden=0 applied.fuse_hidden_deleted=0; do
+		key="${pair%%=*}"; want="${pair#*=}"; got=$(echo "$json" | jval "$key")
+		if [ "$got" != "$want" ]; then APPLY_ERR="prune $*: $key = '$got' (expected $want)"; return 1; fi
+	done
+	if orphan_row_exists; then APPLY_ERR="prune $*: the orphan data is still there (the data side did not run)"; return 1; fi
+}
+
+test_prune_never_deletes_unverified_hidden_names() {
+	# ★ **prune must not delete a user's file even when its name matches the format of libfuse exactly.**
+	#   Up to v0.2.2 the name alone made it a leftover, so it **disappeared, contents and all**. For a directory only the
+	#   inode row went, and **the subtree in it could no longer be reached by path**. `--force` only lifts the protection
+	#   of live mounts and has no effect here.
+	umount_all || { fail "precondition: cannot unmount"; return; }
+	drop_dead_rows
+	prune --apply >/dev/null
+	local base; base=$(prune | jval fuse_hidden_unverified)
+
 	mount_fs || { fail "mount"; return; }
-	local d="$MNT/prunetest2"
-	rm -rf "$d" 2>/dev/null; mkdir -p "$d"
+	new_hidden_dir || { fail "cannot create the dedicated directory"; return; }
+	local d="$NEW_DIR" rel="${NEW_DIR#"$MNT"/}"
+	printf 'DIRECT' > "$d/$HID_A"                                           # created directly
+	printf 'RENAMED' > "$d/tmp.x" && mv "$d/tmp.x" "$d/$HID_B"              # renamed from a temporary name (as rsync does)
+	printf 'LINKED' > "$d/plain.txt" && ln "$d/plain.txt" "$d/$HID_C"       # a hard link with an ordinary name
+	mkdir -p "$d/$HID_DIR/sub"                                              # a directory (with contents)
+	printf 'CHILD' > "$d/$HID_DIR/child.txt"; printf 'DEEP' > "$d/$HID_DIR/sub/deep.txt"
+	ln -s plain.txt "$d/$HID_LINK"                                          # a symlink (with a target)
+	ln -s no/such/target "$d/$HID_DANGLING"                                 # a symlink (dangling)
+	mkdir -p "$d/données/été"; printf 'DEEPJA' > "$d/données/été/$HID_A"        # the same name under another parent (several levels, non-ASCII)
+	new_hidden_root_file ATROOT || { fail "cannot create a new name directly under the root"; return; }
+	sleep 0.5
+	umount_all || { fail "cannot unmount"; return; }
+
+	apply_really_ran --apply || { fail "$APPLY_ERR"; return; }
+	apply_really_ran --apply --force || { fail "$APPLY_ERR"; return; }
+	local unverified; unverified=$(prune | jval fuse_hidden_unverified)
+
+	mount_fs || { fail "remount"; return; }
+	local pair name want got
+	for pair in "$HID_A=DIRECT" "$HID_B=RENAMED" "$HID_C=LINKED" "plain.txt=LINKED" "$HID_DIR/child.txt=CHILD" "$HID_DIR/sub/deep.txt=DEEP" "$HID_LINK=LINKED" "données/été/$HID_A=DEEPJA" "../$ROOT_NAME=ATROOT"; do
+		name="${pair%%=*}"; want="${pair#*=}"; got=$(cat "$d/$name" 2>/dev/null)
+		if [ "$got" != "$want" ]; then fail "prune deleted or damaged something of the user's: $name ('$got' / expected '$want')"; return; fi
+	done
+	if [ "$(readlink "$d/$HID_DANGLING")" != "no/such/target" ]; then fail "the dangling symlink disappeared or changed"; return; fi
+	local nlink; nlink=$(stat -c %h "$d/plain.txt")
+	if [ "$nlink" != "2" ]; then fail "the number of hard links changed ($nlink / expected 2)"; return; fi
+	# Only the 5 regular files count as of unknown origin. A directory and a symlink cannot be something libfuse deflected.
+	if [ -z "$base" ] || [ "$unverified" != "$((base+5))" ]; then fail "'$unverified' of unknown origin (expected '$base' + 5)"; return; fi
+	# Without the location the user cannot get to it (it does not show up in a listing on Linux).
+	# **With `pgfs:` in front** - a plain `/dir/name` pasted into rm points at the root of the OS, not at the mount.
+	local text path; text=$("$BIN/pgfsctl" prune -c "$CONN" -s "$SCHEMA" 2>/dev/null)
+	for path in "/$rel/$HID_A" "/$rel/données/été/$HID_A" "/$ROOT_NAME"; do
+		if ! echo "$text" | grep -qF " pgfs:$path (inode "; then fail "the path is not in the output: pgfs:$path"; return; fi
+	done
+	# **An ordinary rm on the exact path removes it** (it is not hidden from path resolution).
+	rm -- "${d:?}/${HID_C:?}" || { fail "rm on the exact path cannot remove it"; return; }
+	if [ "$(stat -c %h "$d/plain.txt")" != "1" ]; then fail "the number of hard links does not go back to 1 after rm"; return; fi
+	clean_hidden || { fail "cannot clean up (a hidden name is left)"; return; }
+	pass
+}
+
+test_prune_check_ignores_only_unverified() {
+	# ★ **With only names of unknown origin, `--check` is 0. An old row, a tombstone and orphan data still give 1.**
+	#   It is not enough that the value is the same before and after - when it is 1 to begin with, a bug that counts the
+	#   unknown ones goes unnoticed. Add one kind at a time and check.
+	umount_all || { fail "precondition: cannot unmount"; return; }
+	drop_dead_rows
+	prune --apply >/dev/null
+	if [ "$(check_rc)" != "0" ]; then fail "precondition: this FS has something to clean up or a tombstone (existing tombstones are not removed on their own; check and clear them first)"; return; fi
+	mount_fs || { fail "mount"; return; }
+	new_hidden_dir || { fail "cannot create the dedicated directory"; return; }
+	local d="$NEW_DIR"
+	printf 'KEEP' > "$d/$HID_A"; sleep 0.5
+	# The unknown ones are shown while a mount is live as well (the deleting side is skipped as before).
+	local json n; json=$(prune --apply); n=$(echo "$json" | jval fuse_hidden_unverified)
+	if [ "$(echo "$json" | jval applied.skipped_because_live)" != "True" ]; then fail "the data side was not skipped although a mount is live"; return; fi
+	if [ -z "$n" ] || [ "$n" -lt 1 ]; then fail "the names of unknown origin are not shown while a mount is live ('$n')"; return; fi
+	umount_all || { fail "cannot unmount"; return; }
+
+	local rc
+	rc=$(check_rc); if [ "$rc" != "0" ]; then fail "--check exits $rc with only names of unknown origin (expected 0)"; return; fi
+	make_stale_rows; q "delete from ${SCHEMA}.${PREFIX}mounts where mount_id = '$MARK_TOMB'" >/dev/null
+	rc=$(check_rc); if [ "$rc" != "1" ]; then fail "--check exits $rc with only an old row (expected 1)"; cleanup_rows; return; fi
+	prune --apply >/dev/null
+	rc=$(check_rc); if [ "$rc" != "0" ]; then fail "--check exits $rc after the old row was cleaned up (expected 0)"; cleanup_rows; return; fi
+	make_stale_rows; q "delete from ${SCHEMA}.${PREFIX}mounts where mount_id = '$MARK_PLAIN'" >/dev/null
+	rc=$(check_rc); if [ "$rc" != "1" ]; then fail "--check exits $rc with only a tombstone (expected 1)"; cleanup_rows; return; fi
+	prune --apply >/dev/null
+	rc=$(check_rc); if [ "$rc" != "1" ] || ! row_exists "$MARK_TOMB"; then fail "the tombstone is gone after the cleanup (--check = $rc)"; cleanup_rows; return; fi
+	cleanup_rows
+	make_orphan_data || { fail "cannot create the orphan data (a precondition)"; return; }
+	rc=$(check_rc); if [ "$rc" != "1" ]; then fail "--check exits $rc with only orphan data (expected 1)"; return; fi
+	prune --apply >/dev/null
+	if orphan_row_exists; then fail "the orphan data is still there"; return; fi
+	rc=$(check_rc); if [ "$rc" != "0" ]; then fail "--check exits $rc after the orphan data was cleaned up (expected 0)"; return; fi
+
+	mount_fs || { fail "remount"; return; }
+	local body; body=$(cat "$d/$HID_A" 2>/dev/null)
+	if [ "$body" != "KEEP" ]; then fail "the cleanup damaged a user's file ('$body')"; return; fi
+	clean_hidden || { fail "cannot clean up"; return; }
+	pass
+}
+
+test_prune_unverified_path_is_unambiguous() {
+	# ★ **One entry fits on one line, and two different places never print the same.** A parent whose name contains a newline
+	#   and a parent literally named `\u000a` are different, so `\` itself becomes `\\`. A row whose parents cannot be
+	#   followed does not make a fragment look like a path.
+	umount_all || { fail "precondition: cannot unmount"; return; }
+	drop_dead_rows
+	mount_fs || { fail "mount"; return; }
+	new_hidden_dir || { fail "cannot create the dedicated directory"; return; }
+	local d="$NEW_DIR" rel="${NEW_DIR#"$MNT"/}"
+	mkdir "$d/"$'a\nb' "$d/"'a\u000ab' && printf 'NL' > "$d/"$'a\nb'"/$HID_A" && printf 'BS' > "$d/"'a\u000ab'"/$HID_A" || { fail "creating"; return; }
+	sleep 0.5
+	umount_all || { fail "cannot unmount"; return; }
+	# Make one row without a parent (a negative parent_id does not exist). created_by marks it as ours.
+	q "insert into ${SCHEMA}.${PREFIX}inode (parent_id, name, uname, gname, st_mode, created_by, updated_by)
+	   values (-870087, '$HID_B', 'prunetest', 'prunetest', 33188, 'prunetest087', 'prunetest087')" >/dev/null
+	local text ok=1 why=""
+	text=$("$BIN/pgfsctl" prune -c "$CONN" -s "$SCHEMA" 2>/dev/null)
+	if ! echo "$text" | grep -qF "pgfs:/$rel/"'a\u000ab'"/$HID_A "; then ok=0; why="a parent with a newline is not printed on one line"; fi
+	if ! echo "$text" | grep -qF "pgfs:/$rel/"'a\\u000ab'"/$HID_A "; then ok=0; why="it cannot be told from a literal \\u000a"; fi
+	if ! echo "$text" | grep -F "parent -870087" | grep -qF "path unknown"; then ok=0; why="the row without a parent gives no reason"; fi
+	if echo "$text" | grep -F "parent -870087" | grep -qF "pgfs:"; then ok=0; why="the row without a parent is made to look like a path"; fi
+	q "delete from ${SCHEMA}.${PREFIX}inode where parent_id = -870087 and created_by = 'prunetest087'" >/dev/null
+	mount_fs || { fail "remount"; return; }
+	clean_hidden || { fail "cannot clean up"; return; }
+	if [ "$ok" != "1" ]; then fail "$why"; return; fi
+	pass
+}
+
+test_prune_keeps_real_leftover_after_kill() {
+	# ★ **Even a real leftover of libfuse is not deleted automatically, because the name alone cannot tell it from a user's
+	#   file** (v0.2.3). Checked up to it being shown as of unknown origin and rm on the exact path removing it.
+	#   At the same time, **right after a `kill -9` the live gate must not catch it** (the pid test on the same host).
+	umount_all || { fail "precondition: cannot unmount"; return; }
+	if mountpoint -q "$MNT"; then fail "precondition: it is still mounted"; return; fi
+	drop_dead_rows
+	mount_fs || { fail "mount"; return; }
+	new_hidden_dir || { fail "cannot create the dedicated directory"; return; }
+	local d="$NEW_DIR" rel="${NEW_DIR#"$MNT"/}"
 	printf 'HIDDENBODY' > "$d/h.txt"
 	sleep 0.5
+	local pid mount_id; pid=$(own_mount_pid)
+	if [ -z "$pid" ]; then fail "cannot narrow our own mount down to one pid, so not killing anything (stopped)"; return; fi
+	mount_id=$(q "select mount_id from ${SCHEMA}.${PREFIX}mounts where pid = $pid and mountpoint = '$MNT'")
+	if [ -z "$mount_id" ] || [ "$(echo "$mount_id" | wc -l)" != "1" ]; then fail "cannot narrow the registry down to one row for pid $pid, so not killing anything (stopped)"; return; fi
+	local base; base=$(prune | jval fuse_hidden_unverified)
+	local dir_id file_id hidden
+	dir_id=$(q "select id from ${SCHEMA}.${PREFIX}inode where parent_id = 0 and name = '$rel'" | head -1)
+	file_id=$(q "select id from ${SCHEMA}.${PREFIX}inode where parent_id = ${dir_id:--1} and name = 'h.txt'" | head -1)
+	if [ -z "$dir_id" ] || [ -z "$file_id" ]; then fail "precondition: the created file is not in the database"; return; fi
 	exec 9< "$d/h.txt"
-	rm "$d/h.txt"
-	local pid; pid=$(pgrep -u "$(id -u)" -x mount.pgfs | head -1)
+	rm -- "${d:?}/h.txt"
+	# **First confirm that libfuse deflected it** (the same inode has been renamed). Skipping on 0 would look green without
+	# having checked the protection at all.
+	hidden=$(q "select name from ${SCHEMA}.${PREFIX}inode where parent_id = $dir_id and id = $file_id" | head -1)
+	case "$hidden" in
+		.fuse_hidden????????????????) ;;
+		*) fail "an unlink of an open file was not deflected ('$hidden') (the precondition does not hold)"; exec 9<&-; return ;;
+	esac
 	kill -9 "$pid" 2>/dev/null
 	exec 9<&-
 	fusermount3 -u "$MNT" 2>/dev/null
-	local i=0; while [ $i -lt 100 ]; do pgrep -u "$(id -u)" -x mount.pgfs >/dev/null || break; sleep 0.1; i=$((i+1)); done
+	local i=0; while [ $i -lt 100 ]; do kill -0 "$pid" 2>/dev/null || break; sleep 0.1; i=$((i+1)); done
+	if mountpoint -q "$MNT"; then fail "cannot unmount after the kill"; return; fi
 
-	local before; before=$(prune | jval fuse_hidden)
-	if [ -z "$before" ] || [ "$before" = "0" ]; then
-		skip "could not create a .fuse_hidden leftover (count=$before)"
-		return
-	fi
-	# * **Fire without calling `drop_dead_rows`.**
-	#   A row left by `kill -9` still has **a heartbeat from a few seconds ago**, so deciding live on the
-	#   heartbeat alone means **the first 90 seconds after a crash cannot be cleaned up** = **exactly when
-	#   cleaning up is wanted most**.
-	#   It now **also looks at whether the pid is alive when the host is the same** (docs/Pgfsctl.md, the prune section).
+	# ★ **Fire it as is, without calling `drop_dead_rows` and without `--force`.**
+	#   The row of a `kill -9` keeps **a heartbeat from a few seconds ago**, so deciding liveness by the heartbeat alone
+	#   means **no cleanup for the 90 seconds after a crash** = **exactly when a cleanup is wanted most**.
+	#   Now **the pid is checked too on the same host** (docs/Pgfsctl.md, the prune section).
+	#   Firing `--force` first would delete the dead row and this decision could no longer be observed.
 	#
-	#   ⚠ **This decision breaks silently if host names are compared the wrong way.** The registering side
-	#     writes `Dns.GetHostName()` (**the FQDN** on Linux), while `Environment.MachineName` returns
-	#     **the short name**, so comparing against that **does not match, giving "a different host" = erring
-	#     on the safe side and treating it as live**. **Windows returns the same value for both, so it never
-	#     surfaces there** (this is exactly what happened).
-	#     **If this fails, suspect the host name comparison first.**
-	prune --apply >/dev/null
-	local after; after=$(prune | jval fuse_hidden)
-	if [ "$after" != "0" ]; then
-		fail "the .fuse_hidden leftover was not deleted ($before -> $after)"
-		return
-	fi
+	#   ⚠ **This decision breaks quietly when the host names are compared the wrong way.** The registering side writes
+	#     `Dns.GetHostName()` (the **FQDN** on Linux), while `Environment.MachineName` returns **the short name**, so
+	#     comparing with that **does not match and it is taken as "another host" = live, on the safe side**.
+	#     **On Windows both return the same value, so it does not surface.**
+	#     **When this fails, suspect the way the host names are compared first.**
+	apply_really_ran --apply || { fail "the cleanup right after the kill did not run: $APPLY_ERR"; return; }
+	if row_exists "$mount_id"; then fail "the registry row of the killed mount was not cleaned up"; return; fi
+	apply_really_ran --apply --force || { fail "$APPLY_ERR"; return; }
+	local n; n=$(prune | jval fuse_hidden_unverified)
+	if [ -z "$base" ] || [ "$n" != "$((base+1))" ]; then fail "a real leftover is not shown as of unknown origin ('$n' / expected '$base' + 1)"; return; fi
+	mount_fs || { fail "remount"; return; }
+	local body; body=$(cat "$d/$hidden" 2>/dev/null)
+	if [ "$body" != "HIDDENBODY" ]; then fail "the leftover was deleted or damaged ('$body')"; return; fi
+	rm -- "${d:?}/${hidden:?}" || { fail "rm on the exact path cannot remove it"; return; }
+	if ! rmdir "$d"; then fail "cannot remove the parent after rm"; return; fi
 	pass
 }
 
@@ -668,7 +899,10 @@ run test_prune_refuses_data_without_mounts_table
 run test_heartbeat_reregisters_after_row_loss
 run test_prune_removes_orphan_data_when_idle
 run test_prune_keeps_user_named_fuse_hidden
-run test_prune_removes_fuse_hidden_right_after_kill
+run test_prune_never_deletes_unverified_hidden_names
+run test_prune_check_ignores_only_unverified
+run test_prune_unverified_path_is_unambiguous
+run test_prune_keeps_real_leftover_after_kill
 run test_mount_start_reaps_same_host_dead_rows
 run test_prune_treats_same_host_dead_row_as_stale
 run test_prune_check_exit_code
@@ -679,7 +913,12 @@ run test_forget_tombstone_by_id
 run test_forget_tombstone_refuses_non_tombstone
 
 cleanup_rows
-rm -rf "$MNT/prunetest" "$MNT/prunetest2" 2>/dev/null
+# Cleaning up after a test that failed half way: again **only what this script made**.
+if [ ${#MY_DIRS[@]} -gt 0 ] || [ ${#MY_ROOT_FILES[@]} -gt 0 ]; then
+	mountpoint -q "$MNT" 2>/dev/null || mount_fs
+	clean_hidden || echo "${YELLOW}not fully cleaned up${NC}: ${MY_DIRS[*]-} ${MY_ROOT_FILES[*]-}" >&2
+fi
+rm -rf -- "${MNT:?}/prunetest" 2>/dev/null
 umount_all
 
 echo ""
