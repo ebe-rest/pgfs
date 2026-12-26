@@ -397,6 +397,21 @@ postgresql://pgfs@localhost/myfs  /mnt/pgfs  pgfs  noatime,_netdev,allow_other,d
 
 - Putting `_netdev` in makes the mount run after the network comes up (mandatory when PG is remote)
 - `0 0` is no dump and no fsck
+- **When PostgreSQL is on the same machine and the mount should come after it at boot, do not order a systemd mount unit after
+  the PostgreSQL service.** By its default dependencies a mount unit is a local mount with `Before=local-fs.target`, and the
+  PostgreSQL service starts after `local-fs.target`, so the order is a cycle. To break it systemd drops one job at every
+  boot, and that is not necessarily the mount (it can be an unrelated service such as the network management). The symptom
+  shows in `journalctl -b -g "ordering cycle"`.
+  - `_netdev` does not fix it. While stopped the unit counts as a network one (`Before=remote-fs.target`), but **while mounted
+    systemd derives the dependencies again from the kernel's mountinfo, and the mountinfo of FUSE does not carry `_netdev`,
+    so it goes back to being local**. In one actual case a job of `remote-fs.target` was left over at boot and the boot
+    stopped.
+  - Instead, make a oneshot service that calls `mount` and have the PostgreSQL service pull it in (the PostgreSQL service in
+    `WantedBy=` of `[Install]` and in `Requires=` / `After=` / `PartOf=` of `[Unit]`, `ExecStart=mount -t pgfs ...` /
+    `ExecStop=umount ...`, `RemainAfterExit=yes`). The resident child of `mount.pgfs` joins the cgroup of the service, and on
+    stop it receives SIGTERM and writes out what is unflushed before it ends, so **make `TimeoutStopSec` longer than
+    `mount.write_back_flush_timeout_ms`**.
+  - To check, look at `systemctl show <unit> -p Before -p After` **both while stopped and while mounted**.
 
 ### A user mount
 

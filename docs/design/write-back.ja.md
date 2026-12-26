@@ -280,6 +280,23 @@ Layer 3 status (下記 §Phase 4) に **dirty バイト / dirty ファイル数 
 * **性能の測り方**: `dd bs=128k` か rsync で測ること。**`dd bs=1M` はチャンク境界に揃うので増幅が起きず、
   改善幅を過小評価する**。
 
+#### ライブで off にする切り替えにかかる時間 (実測)
+
+`pgfsctl config set mount.write_back false` は、受付を止めてから溜まった分を書き切り、そのあと `enabled=false` になる。
+**書き切りの時間は DB までの往復時間でほぼ決まる。** 1 ファイルの flush が約 14 回の SQL の往復を使い、それを 1 件ずつ順に回すためである
+(800 ファイルで約 11,210 往復。`strace -c` の `sendto` の数)。
+
+| 経路 | 800 ファイルの書き切り | 1 往復あたり (割り算) |
+|---|---|---|
+| 同じホストの PostgreSQL (単一 PG) | 1.7 秒 | 約 0.15 ms |
+| 片側だけ無線 (ping 2.8 ms) | 42.2 秒 | 約 3.8 ms |
+| 遅い無線の経路 | 124 秒 | 約 11 ms |
+
+- 最後の行は `mount.write_back_flush_timeout_ms` = 120000 の期限に達し、`drainPending=true` のまま切り替わった。**データは失われない** — 残りは背景で書き続ける。
+- `writeback.sh` の `test_live_off_flushes_and_publishes_effective_mode` は各段階を 60 秒まで待つので、**往復が遅い経路では落ちる**。
+  落ちたら待ち時間を延ばす前に、①受付が止まるまで ②`enabled=false` になるまで ③`drainPending` が消えるまで を分けて測り、往復時間と突き合わせる。
+- 両端とも有線の経路と、Citus の分散トランザクションの上乗せは測っていない。
+
 #### 残作業
 
 1. **docker ランナー (`tests/docker/run.sh`) に `WRITE_BACK` 注入口**を足して単一 PG でも両モードを回す

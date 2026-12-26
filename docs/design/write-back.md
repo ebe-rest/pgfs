@@ -320,6 +320,26 @@ design and the measured values are recorded below.
 * **How to measure the performance**: measure with `dd bs=128k` or rsync. **`dd bs=1M` lines up with the chunk
   boundaries so no amplification happens, and it understates the improvement.**
 
+#### How long the live switch to off takes (measured)
+
+`pgfsctl config set mount.write_back false` stops the intake, writes out everything that has piled up, and only then becomes
+`enabled=false`. **The time to write it out is decided almost entirely by the round-trip time to the database**, because
+flushing one file takes about 14 SQL round trips and they run one after the other (about 11,210 round trips for 800 files,
+counted as `sendto` with `strace -c`).
+
+| The path | Writing out 800 files | Per round trip (by division) |
+|---|---|---|
+| PostgreSQL on the same host (a single PG) | 1.7 s | About 0.15 ms |
+| Wireless on one side only (ping 2.8 ms) | 42.2 s | About 3.8 ms |
+| A slow wireless path | 124 s | About 11 ms |
+
+- The last row reached the limit of `mount.write_back_flush_timeout_ms` = 120000 and switched with `drainPending=true`.
+  **No data is lost** - the rest keeps being written in the background.
+- `test_live_off_flushes_and_publishes_effective_mode` of `writeback.sh` waits up to 60 seconds for each phase, so it **fails
+  on a path with slow round trips**. When it does, before making the wait longer, measure separately (1) until the intake
+  stops, (2) until `enabled=false`, (3) until `drainPending` clears, and compare with the round-trip time.
+- A path that is wired at both ends, and what the distributed transactions of Citus add, have not been measured.
+
 #### The work that remains
 
 1. **Add a `WRITE_BACK` injection point to the docker runner (`tests/docker/run.sh`)** so that both modes run on

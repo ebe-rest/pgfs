@@ -18,6 +18,8 @@
 
 ## Where things stand (in a line)
 
+**v0.2.3 is implemented** (`pgfsctl` rejecting unknown options, re-establishing LISTEN, removing large files, `prune` keeping users' files; [CHANGELOG.md](../CHANGELOG.md) lists every change and [history.md](history.md) why).
+
 **v0.2.1 is implemented** (where settings live, the Windows permission check, deleting a filesystem from its database topology and `mkfs --purge`; [CHANGELOG.md](../CHANGELOG.md) lists every change and [history.md](history.md) why).
 
 **v0.2.0 (the Core/Fuse/Dokan split plus the in-house FUSE binding) is implemented**, and
@@ -157,6 +159,7 @@ history see [history.md](history.md).
 
 | The completed item | The authoritative document |
 |---|---|
+| **v0.2.3** (`pgfsctl` rejecting unknown options and its exit codes, re-establishing LISTEN, removing chunks in ranges, `prune` keeping names of unknown origin) | [CHANGELOG.md](../CHANGELOG.md) / [history.md](history.md) / [Pgfsctl.md](Pgfsctl.md) / [namespace-policy.md](design/namespace-policy.md) |
 | **v0.2.1** (where settings live, the Windows permission check, deleting from the database topology, `mkfs --purge`, `--version`) | [CHANGELOG.md](../CHANGELOG.md) / [history.md](history.md) / [Mkfs.md](Mkfs.md) / [permission-interop.md](design/permission-interop.md) |
 | **v0.2.0** (the Core/Fuse/Dokan split plus the in-house libfuse binding) | Above / [v0.2.0-plan.md](design/v0.2.0-plan.md) / [fuse-binding.md](design/fuse-binding.md) |
 | The Mount `-o` support | [Mount.md, the mount options](Mount.md) |

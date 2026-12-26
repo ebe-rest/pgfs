@@ -28,6 +28,28 @@ its own is gathered here (where a feature document exists, that one is authorita
 
 ---
 
+## v0.2.3 - mix-ups of the administrative command, and fixes for things that stopped or disappeared (complete)
+
+The list of changes is in [CHANGELOG.md](../CHANGELOG.md). This entry only keeps why they were fixed the way they were.
+
+- **An unknown option of `pgfsctl` is stopped by an allow list on the `pgfsctl` side** ([CliUtil.cs](../src/ctl/src/CliUtil.cs)). The connection
+  options were resolved by the same `ConfigLoader` as mount.pgfs, so an unknown one was swallowed with a warning, and mount
+  options and extra arguments without even that. Rejecting inside `ConfigLoader` would have been a smaller change, but the
+  mount options and the extra arguments would still have passed, so it was turned down. The way of mount.pgfs, "warn about
+  what it does not know and carry on", has not changed.
+- **`pgfsctl` exits 1 when it cannot reach the database.** The mounts table was added later, so an existing filesystem without it
+  was read with a warning, but every exception was read that way and a failed connection got the same treatment. Now only
+  "no such table" and "no such schema" are.
+- **LISTEN is re-established until stopped** ([NotifyChannel.cs](../src/core/src/Api/NotifyChannel.cs)). The old connection is dropped before the new
+  one is opened, so when opening failed the next round started with "no connection" and left the loop there. No connection is
+  now taken as "it has to be re-established".
+- **Chunks are removed in ranges of 32** ([ChunkDelete.cs](../src/core/src/Api/ChunkDelete.cs)). Removing everything in one statement takes time in proportion to
+  the size of the file, passes the command timeout and is cancelled. It is still one transaction, so a failure half way rolls
+  everything back. The time as a whole still grows with the size of the file.
+- **`prune` does not decide by the name alone that something is a leftover of libfuse.** Users' files had names of the same
+  format, and it was confirmed that they really were deleted. What was decided and what remains is in
+  [namespace-policy.md, the change in v0.2.3](design/namespace-policy.md).
+
 ## v0.2.1 - where settings live, permissions on Windows and deleting a filesystem (complete)
 
 v0.2.1 is a release of corrections found while running v0.2.0 across several machines. **Each item's source of

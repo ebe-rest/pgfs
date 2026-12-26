@@ -342,6 +342,10 @@ postgresql://pgfs@localhost/myfs  /mnt/pgfs  pgfs  noatime,_netdev,allow_other,d
 
 - `_netdev` を入れておくとネットワーク起動後にマウントが走る (PG リモートの場合に必須)
 - `0 0` は dump 不要 / fsck 不要
+- **PG が同じマシンにあって、PG の起動の後にマウントしたいときは、systemd の mount ユニットで PG のサービスの後に並べない。** mount ユニットは既定の依存でローカルのマウントとして `Before=local-fs.target` が付き、PG のサービスは既定の依存で `local-fs.target` の後に起動するので、順序が循環する。systemd は循環を切るため起動のたびにどれか 1 つのジョブを捨て、捨てられるのはマウントとは限らない (ネットワーク管理などの無関係なサービスのこともある)。症状は `journalctl -b -g "ordering cycle"` に出る。
+  - `_netdev` を付けても直らない。停止中はネットワーク扱い (`Before=remote-fs.target`) になるが、**マウント中は systemd がカーネルの mountinfo から依存を付け直し、FUSE の mountinfo には `_netdev` が載らないので、ローカル扱いに戻る**。起動時に `remote-fs.target` のジョブが取り残されて起動が止まった実例がある。
+  - 代わりに、`mount` を呼ぶ oneshot のサービスにして、PG のサービスから引く (`[Install] WantedBy=` に PG のサービス、`[Unit] Requires=` / `After=` / `PartOf=` に PG のサービス、`ExecStart=mount -t pgfs …` / `ExecStop=umount …`、`RemainAfterExit=yes`)。`mount.pgfs` の常駐する子はサービスの cgroup に入り、止めるときは SIGTERM を受けて未 flush を書き切ってから終わるので、**`TimeoutStopSec` は `mount.write_back_flush_timeout_ms` より長くする**。
+  - 確かめるときは `systemctl show <unit> -p Before -p After` を、**停止中とマウント中の両方**で見る。
 
 ### ユーザー mount
 

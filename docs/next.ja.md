@@ -16,6 +16,8 @@
 
 ## 現在地 (1 行)
 
+**v0.2.3 は実装完了** (`pgfsctl` の未知のオプションの拒否・LISTEN の張り直し・大きいファイルの削除・`prune` が利用者のファイルを消さない。変更の一覧は [CHANGELOG.ja.md](../CHANGELOG.ja.md)、理由は [history.ja.md](history.ja.md))。
+
 **v0.2.1 は実装完了** (設定の置き場・Windows の権限の判定・FS を DB の構成から消す・`mkfs --purge`。変更の一覧は [CHANGELOG.ja.md](../CHANGELOG.ja.md)、理由は [history.ja.md](history.ja.md))。
 
 **v0.2.0 (Core/Fuse/Dokan 分割 + FUSE 内製化) は実装完了**、**運用フェーズは Phase 5 GUI と 1c read-ahead を除いて
@@ -146,6 +148,7 @@ Layer 2 と Config は mount 無しでも出る)。**残: 5c** (Config 画面か
 
 | 完了項目 | 正のドキュメント |
 |---|---|
+| **v0.2.3** (`pgfsctl` の未知のオプションの拒否と終了コード・LISTEN の張り直し・チャンクを範囲で消す・`prune` が出所を確認できない名前を残す) | [CHANGELOG.ja.md](../CHANGELOG.ja.md) / [history.ja.md](history.ja.md) / [Pgfsctl.ja.md](Pgfsctl.ja.md) / [namespace-policy.ja.md](design/namespace-policy.ja.md) |
 | **v0.2.1** (設定の置き場・Windows の権限の判定・DB の構成からの削除・`mkfs --purge`・`--version`) | [CHANGELOG.ja.md](../CHANGELOG.ja.md) / [history.ja.md](history.ja.md) / [Mkfs.ja.md](Mkfs.ja.md) / [permission-interop.ja.md](design/permission-interop.ja.md) |
 | **v0.2.0** (Core/Fuse/Dokan 分割 + libfuse 内製化) | 上記 / [v0.2.0-plan.ja.md](design/v0.2.0-plan.ja.md) / [fuse-binding.ja.md](design/fuse-binding.ja.md) |
 | Mount の `-o` 対応 | [Mount.ja.md §マウントオプション](Mount.ja.md) |
