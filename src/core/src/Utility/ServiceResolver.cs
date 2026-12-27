@@ -1,12 +1,16 @@
 namespace Pgfs.Core.Utility;
 
-using System.Runtime.InteropServices;
-
 /// <summary>
 /// Maps service names to port numbers.
 /// </summary>
 public static class ServiceResolver
 {
+	/// <summary>
+	/// The implementation that calls the native OS API. mount / assign put the mechanism layer's implementation here at startup.
+	/// Tools without a mechanism layer (mkfs / pgfsctl / pgfsgui) leave it null, and a native lookup then means "not found".
+	/// </summary>
+	public static IServiceNative? Native { get; set; }
+
 	/// <summary>The result of splitting one line of `/etc/services`.</summary>
 	/// <param name="Name">The service name (column 1).</param>
 	/// <param name="Port">The port number.</param>
@@ -178,47 +182,8 @@ public static class ServiceResolver
 		return null;
 	}
 
-#pragma warning disable CA2101
-#pragma warning disable SYSLIB1054
-#pragma warning disable CS8981 // The type name contains only lowercase ASCII characters. Such names may be reserved for the language.
-#if WINDOWS
-	[StructLayout(LayoutKind.Sequential)]
-	private struct /*ReSharper disable once InconsistentNaming*/servent
-	{
-		public nint s_name; // Service name.
-		public nint s_aliases; // List of aliases.
-		public short s_port; // Port number (network byte order).
-		public nint s_proto; // Protocol name.
-	}
-#else
-	[StructLayout(LayoutKind.Sequential)]
-	private struct /*ReSharper disable once InconsistentNaming*/servent {
-		public nint   s_name;    // Service name.
-		public nint   s_aliases; // List of aliases.
-		public ushort s_port;    // Port number (network byte order).
-		public nint   s_proto;   // Protocol name.
-	}
-#endif
-
-#if WINDOWS
-	[DllImport("ws2_32.dll", CharSet = CharSet.Ansi, SetLastError = true)]
-	private static extern nint /*ReSharper disable once IdentifierTypo*/ getservbyname(string name, string? proto);
-#else
-	[DllImport("libc", CharSet = CharSet.Ansi)]
-	private static extern nint /*ReSharper disable once IdentifierTypo*/ getservbyname(string name, string? proto);
-#endif
-
-#if WINDOWS
-	[DllImport("ws2_32.dll")]
-	private static extern short /*ReSharper disable once IdentifierTypo*/ ntohs( /*ReSharper disable once IdentifierTypo*/ short netshort);
-#else
-	[DllImport("libc")]
-	private static extern ushort /*ReSharper disable once IdentifierTypo*/ ntohs(ushort /*ReSharper disable once IdentifierTypo*/netshort);
-#endif
-
-#if WINDOWS
 	/// <summary>
-	/// Gets a port from a service name using the native API.
+	/// Gets a port from a service name using the native API. -1 when <see cref="Native"/> has not been plugged in.
 	/// </summary>
 	public static int GetPortByServiceNameNative(string serviceName, string? protocol = null) {
 		if (string.IsNullOrWhiteSpace(serviceName)) {
@@ -231,68 +196,20 @@ public static class ServiceResolver
 		}
 
 		try {
-			var result = getservbyname(serviceName, protocol);
-
-			if (result == nint.Zero) {
-				return -1;
-			}
-
-			var entry = Marshal.PtrToStructure<servent>(result);
-
-			// Convert from network byte order to host byte order.
-			return ntohs(entry.s_port);
+			return Native?.GetPortByServiceName(serviceName, protocol) ?? -1;
 		} catch {
 			return -1;
 		}
 	}
-#else
-	/// <summary>
-	/// Gets a port from a service name using the native API.
-	/// </summary>
-	public static int GetPortByServiceNameNative(string serviceName, string? protocol = null) {
-		if (string.IsNullOrWhiteSpace(serviceName)) {
-			return -1;
-		}
 
-		// Return numeric values as-is.
-		if (int.TryParse(serviceName, out var port)) {
-			return port;
-		}
-
-		try {
-			var result = ServiceResolver.getservbyname(serviceName, protocol);
-
-			if (result == nint.Zero) {
-				return -1;
-			}
-
-			var entry = Marshal.PtrToStructure<servent>(result);
-
-			// Convert from network byte order to host byte order.
-			return ServiceResolver.ntohs(entry.s_port);
-		} catch {
-			return -1;
-		}
-	}
-#endif
-
-#if WINDOWS
 	/// <summary>
 	/// Gets the per-OS services file path.
 	/// </summary>
 	private static string GetServicesFilePath() {
-		return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "drivers", "etc", "services");
-	}
-#else
-	/// <summary>
-	/// Gets the per-OS services file path.
-	/// </summary>
-	private static string GetServicesFilePath() {
+		if (OperatingSystem.IsWindows()) {
+			return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "drivers", "etc", "services");
+		}
+
 		return "/etc/services";
 	}
-#endif
-
-#pragma warning restore CS8981 // The type name contains only lowercase ASCII characters. Such names may be reserved for the language.
-#pragma warning restore SYSLIB1054
-#pragma warning restore CA2101
 }

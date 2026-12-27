@@ -1816,51 +1816,10 @@ public partial class Api : System.IDisposable
 			return false;
 		}
 
-		int rows;
-		if (old.ParentId == newParentId) {
-			// Within the same parent: just a name change → a light UPDATE. It does not cross shards, so it is safe on Citus too.
-			rows = conn.Execute(
-				$@"UPDATE {inodeTable}
-				   SET name = @name, st_ctime = (current_timestamp AT TIME ZONE 'UTC'), updated_at = (current_timestamp AT TIME ZONE 'UTC')
-				   WHERE parent_id = @parent_id AND id = @id",
-				new { parent_id = old.ParentId, id, name = newName }, tx
-			);
-		} else {
-			// Parent change: rewriting the distribution key, so Citus rejects the UPDATE. Use DELETE + INSERT to
-			// move the row to the new shard, and OVERRIDING SYSTEM VALUE to preserve the BIGSERIAL id.
-			conn.Execute($"DELETE FROM {inodeTable} WHERE parent_id = @parent_id AND id = @id",
-				new { parent_id = old.ParentId, id }, tx);
-			rows = conn.Execute(
-				$@"INSERT INTO {inodeTable}
-				   (id, parent_id, name, uname, gname, st_mode, st_nlink, st_size,
-				    st_mtime, st_ctime, link_target, is_junction, data_id, xattr_names, xattr_values,
-				    created_at, created_by, updated_at, updated_by)
-				   OVERRIDING SYSTEM VALUE
-				   VALUES (@id, @parent_id, @name, @uname, @gname, @st_mode, @st_nlink, @st_size,
-				           @st_mtime, (current_timestamp AT TIME ZONE 'UTC'), @link_target, @is_junction, @data_id, @xattr_names, @xattr_values,
-				           @created_at, @created_by, (current_timestamp AT TIME ZONE 'UTC'), @updated_by)",
-				new {
-					id,
-					parent_id = newParentId,
-					name = newName,
-					uname = old.UserName,
-					gname = old.GroupName,
-					st_mode = old.Mode,
-					st_nlink = old.NLink,
-					st_size = old.Size,
-					st_mtime = Pg.ToDbUtc(old.Mtime),
-					link_target = old.LinkTarget,
-					is_junction = old.IsJunction,
-					data_id = old.DataId,
-					xattr_names = old.xattr_names,
-					xattr_values = old.xattr_values,
-					created_at = Pg.ToDbUtc(old.created_at),
-					created_by = old.created_by,
-					updated_by = old.updated_by,
-				},
-				tx
-			);
-		}
+		var rows = (old.ParentId == newParentId) switch {
+			true  => UpdateNameInSameParent(conn, tx, inodeTable, old, id, newName),
+			false => MoveRowToNewParent(conn, tx, inodeTable, old, id, newParentId, newName),
+		};
 		if (rows > 0) {
 			this.WriteAudit(conn, tx, AuditOp.Rename, id, newParentId, newName, new {
 				old_parent = old.ParentId,
@@ -1902,6 +1861,55 @@ public partial class Api : System.IDisposable
 			this.Notify(inodeIds: notifyIds, parentIds: parents, pathPrefixes: prefixes);
 		}
 		return rows > 0;
+	}
+
+	/// <summary>Updates the row for a rename within the same parent. Returns the number of rows updated.</summary>
+	private static int UpdateNameInSameParent(Npgsql.NpgsqlConnection conn, Npgsql.NpgsqlTransaction tx, string inodeTable, Inode old, long id, string newName) {
+		// Within the same parent: just a name change → a light UPDATE. It does not cross shards, so it is safe on Citus too.
+		return conn.Execute(
+			$@"UPDATE {inodeTable}
+			   SET name = @name, st_ctime = (current_timestamp AT TIME ZONE 'UTC'), updated_at = (current_timestamp AT TIME ZONE 'UTC')
+			   WHERE parent_id = @parent_id AND id = @id",
+			new { parent_id = old.ParentId, id, name = newName }, tx
+		);
+	}
+
+	/// <summary>Moves the row for a rename that changes the parent (DELETE + INSERT). Returns the number of rows inserted.</summary>
+	private static int MoveRowToNewParent(Npgsql.NpgsqlConnection conn, Npgsql.NpgsqlTransaction tx, string inodeTable, Inode old, long id, long newParentId, string newName) {
+		// Parent change: rewriting the distribution key, so Citus rejects the UPDATE. Use DELETE + INSERT to
+		// move the row to the new shard, and OVERRIDING SYSTEM VALUE to preserve the BIGSERIAL id.
+		conn.Execute($"DELETE FROM {inodeTable} WHERE parent_id = @parent_id AND id = @id",
+			new { parent_id = old.ParentId, id }, tx);
+		return conn.Execute(
+			$@"INSERT INTO {inodeTable}
+			   (id, parent_id, name, uname, gname, st_mode, st_nlink, st_size,
+			    st_mtime, st_ctime, link_target, is_junction, data_id, xattr_names, xattr_values,
+			    created_at, created_by, updated_at, updated_by)
+			   OVERRIDING SYSTEM VALUE
+			   VALUES (@id, @parent_id, @name, @uname, @gname, @st_mode, @st_nlink, @st_size,
+			           @st_mtime, (current_timestamp AT TIME ZONE 'UTC'), @link_target, @is_junction, @data_id, @xattr_names, @xattr_values,
+			           @created_at, @created_by, (current_timestamp AT TIME ZONE 'UTC'), @updated_by)",
+			new {
+				id,
+				parent_id = newParentId,
+				name = newName,
+				uname = old.UserName,
+				gname = old.GroupName,
+				st_mode = old.Mode,
+				st_nlink = old.NLink,
+				st_size = old.Size,
+				st_mtime = Pg.ToDbUtc(old.Mtime),
+				link_target = old.LinkTarget,
+				is_junction = old.IsJunction,
+				data_id = old.DataId,
+				xattr_names = old.xattr_names,
+				xattr_values = old.xattr_values,
+				created_at = Pg.ToDbUtc(old.created_at),
+				created_by = old.created_by,
+				updated_by = old.updated_by,
+			},
+			tx
+		);
 	}
 
 	/// <summary>

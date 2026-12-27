@@ -60,6 +60,16 @@ public sealed class ConfigLoader
 	public string? ResolvedTomlPath { get; private set; }
 
 	/// <summary>
+	/// **The settings file that was given explicitly (`-f` / `--setting-file` / the first fstab column) but was not found.**
+	/// null when it was found, or when none was given (only the default names were searched). It used to be treated like
+	/// "no settings file" and silently fell through to the defaults, so a mistyped path went on to connect somewhere
+	/// unintended (the default localhost).
+	/// The caller decides what to do about it: pgfsctl stops with a usage error, mount / assign warn, and mkfs does
+	/// nothing (for mkfs it may be "the file about to be written").
+	/// </summary>
+	public string? MissingSettingFile { get; private set; }
+
+	/// <summary>
 	/// Initialization. Parses <paramref name="args"/>, resolves <c>setting.file</c> / <c>setting.search_path</c> from the CLI,
 	/// and goes to read the TOML (handling the chicken-and-egg internally). If <paramref name="store"/> is given, it also pulls
 	/// the values of <see cref="SaveTarget.Db"/> Fields. null means "do not use that source".
@@ -106,6 +116,9 @@ public sealed class ConfigLoader
 			this.ResolvedTomlPath = ResolveTomlPath();
 			if (this.ResolvedTomlPath != null) {
 				LoadFromToml(this.ResolvedTomlPath);
+			}
+			if (this.ResolvedTomlPath == null && this.rawByFullKey.TryGetValue(Schema.Setting.File.FullKey, out var asked)) {
+				this.MissingSettingFile = asked;
 			}
 		}
 
@@ -434,6 +447,12 @@ public sealed class ConfigLoader
 	/// </summary>
 	public static RootConfig BuildRootConfigWithStore(string[] args, out ConfigLoader loader) {
 		loader = new ConfigLoader(args, Schema.AllFields, null);
+		// Silently going on with the defaults although the explicitly given settings file is missing could mount an
+		// unintended filesystem. It does not stop, but it always says so (stopping would change the behaviour of
+		// boot-time fstab mounts, so v0.2.4 only warns).
+		if (loader.MissingSettingFile != null) {
+			loader.Warnings.Add($"settings file '{loader.MissingSettingFile}' was not found. Continuing with the defaults as if there were no settings file (check that the connection target is the one you intended).");
+		}
 		var db = loader.BuildDatabaseConfig();
 		var store = new ConfigStore(
 			db.Connection.ConnectionString,

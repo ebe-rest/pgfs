@@ -87,7 +87,7 @@ public sealed class NotifyChannel : IDisposable
 		conn.Open();
 		conn.Notification += this.OnNotification;
 		using (var cmd = conn.CreateCommand()) {
-			cmd.CommandText = $"LISTEN {Pg.QuoteIdentifier(this.channelName)}";
+			cmd.CommandText = this.ListenCommand();
 			cmd.ExecuteNonQuery();
 		}
 		this.listenConn = conn;
@@ -217,7 +217,7 @@ public sealed class NotifyChannel : IDisposable
 			await newConn.OpenAsync(ct);
 			newConn.Notification += this.OnNotification;
 			using (var cmd = newConn.CreateCommand()) {
-				cmd.CommandText = $"LISTEN {Pg.QuoteIdentifier(this.channelName)}";
+				cmd.CommandText = this.ListenCommand();
 				await cmd.ExecuteNonQueryAsync(ct);
 			}
 		} catch (OperationCanceledException) {
@@ -302,6 +302,20 @@ public sealed class NotifyChannel : IDisposable
 	// ------------------------------------------------------------------
 	// Internal: helpers
 	// ------------------------------------------------------------------
+
+	/// <summary>
+	/// The <c>LISTEN</c> statement. **The channel name is always quoted** (v0.2.4).
+	/// <para>
+	/// The sender passes the name to <c>pg_notify(@ch, …)</c> **as a string**, so upper case survives as it is. If the
+	/// receiver wrote <c>LISTEN MyFS_pgfs_notify</c> unquoted, PostgreSQL would fold it to lower case, it would wait on
+	/// <c>myfs_pgfs_notify</c>, and **not a single notification would arrive** (when the schema name or the prefix has
+	/// upper case; <c>status</c> still says <c>connected=yes</c>, so nobody notices).
+	/// <see cref="Pg.QuoteIdentifier"/> only quotes when there is a space, a quote and so on, so it is not used here.
+	/// </para>
+	/// </summary>
+	private string ListenCommand() {
+		return "LISTEN \"" + this.channelName.Replace("\"", "\"\"") + "\"";
+	}
 
 	private static string BuildChannelName(string schemaName, string tablePrefix) {
 		var schema = string.IsNullOrEmpty(schemaName) switch {

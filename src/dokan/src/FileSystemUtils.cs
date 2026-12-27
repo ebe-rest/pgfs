@@ -81,24 +81,20 @@ public static class FileSystemUtils
 	/// </list>
 	/// </summary>
 	public static FileAttributes ToAttributes(Inode inode, WindowsUserResolver users, Api api) {
-		var attr = FileAttributes.None;
-
-		if (inode.IsDirectory) {
-			attr |= FileAttributes.Directory;
-		} else if ((inode.Mode & Mode.S_IFLNK) == Mode.S_IFLNK) {
-			attr |= FileAttributes.ReparsePoint;
-		} else {
+		var attr = inode switch {
+			{ IsDirectory: true } => FileAttributes.Directory,
+			_ when (inode.Mode & Mode.S_IFLNK) == Mode.S_IFLNK => FileAttributes.ReparsePoint,
 			// Regular file: set Normal only when no other flags are present.
-			attr |= FileAttributes.Normal;
-		}
+			_ => FileAttributes.Normal,
+		};
 
 		// Hidden / System / Archive: prefer the xattr; fall back to the dotfile heuristic if absent.
 		var stored = LoadWinAttrs(api, inode.Id);
-		if (stored is FileAttributes winAttrs) {
-			attr |= winAttrs;
-		} else if (inode.Name.StartsWith('.')) {
-			attr |= FileAttributes.Hidden;
-		}
+		attr |= stored switch {
+			FileAttributes winAttrs => winAttrs,
+			null when inode.Name.StartsWith('.') => FileAttributes.Hidden,
+			null => FileAttributes.None,
+		};
 
 		if (IsReadOnly(inode)) {
 			attr |= FileAttributes.ReadOnly;

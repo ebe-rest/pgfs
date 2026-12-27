@@ -6,6 +6,7 @@ using Core;
 using Core.Api;
 using Core.Config;
 using Core.Logging;
+using Core.Utility;
 using Dokan;
 using Logger = Pgfs.Dokan.Logger;
 
@@ -39,6 +40,9 @@ public static class Program
 				Console.WriteLine(AppInfo.Banner);
 				return 0;
 			}
+
+			// Core has no native OS API of its own, so the mechanism layer plugs in where service names are looked up.
+			ServiceResolver.Native = new WindowsServiceNative();
 
 			var config = ConfigLoader.BuildRootConfigWithStore(args, out var loader);
 

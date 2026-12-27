@@ -455,17 +455,7 @@ namespace Pgfs.Fuse
         {
             try
             {
-                fuse_fill_dir_Delegate fillDelegate;
-                ManagedFiller previousFiller = _previousFiller;
-                if (previousFiller != null && previousFiller.Filler == filler)
-                {
-                    fillDelegate = previousFiller.Delegate;
-                }
-                else
-                {
-                    fillDelegate = Marshal.GetDelegateForFunctionPointer<fuse_fill_dir_Delegate>(new IntPtr(filler));
-                    _previousFiller = new ManagedFiller(filler, fillDelegate);
-                }
+                fuse_fill_dir_Delegate fillDelegate = GetFillDelegate(filler);
 
                 return _fileSystem.ReadDir(ToSpan(path), offset, (ReadDirFlags)flags, ToDirectoryContent(buf, fillDelegate), ref ToFileInfoRef(fi));
             }
@@ -473,6 +463,18 @@ namespace Pgfs.Fuse
             {
                 return -EIO;
             }
+        }
+
+        private unsafe fuse_fill_dir_Delegate GetFillDelegate(fuse_fill_dir* filler)
+        {
+            ManagedFiller previousFiller = _previousFiller;
+            if (previousFiller != null && previousFiller.Filler == filler)
+            {
+                return previousFiller.Delegate;
+            }
+            fuse_fill_dir_Delegate fillDelegate = Marshal.GetDelegateForFunctionPointer<fuse_fill_dir_Delegate>(new IntPtr(filler));
+            _previousFiller = new ManagedFiller(filler, fillDelegate);
+            return fillDelegate;
         }
 
         private unsafe int Open(path* path, fuse_file_info* fi)
@@ -519,10 +521,7 @@ namespace Pgfs.Fuse
             {
                 return new FuseFileInfoRef(new Span<FuseFileInfo>());
             }
-            else
-            {
-                return new FuseFileInfoRef(new Span<FuseFileInfo>(fi, 1));
-            }
+            return new FuseFileInfoRef(new Span<FuseFileInfo>(fi, 1));
         }
 
         private unsafe ref FuseFileInfo ToFileInfoRef(fuse_file_info* fi)
@@ -531,10 +530,7 @@ namespace Pgfs.Fuse
             {
                 throw new InvalidOperationException($"unexpected: {nameof(fi)} is null");
             }
-            else
-            {
-                return ref MemoryMarshal.GetReference<FuseFileInfo>(new Span<FuseFileInfo>(fi, 1));
-            }
+            return ref MemoryMarshal.GetReference<FuseFileInfo>(new Span<FuseFileInfo>(fi, 1));
         }
 
         private unsafe ReadOnlySpan<byte> ToSpan(path* path)
@@ -626,21 +622,19 @@ namespace Pgfs.Fuse
                             try
                             {
                                 bool singleThread = !_fileSystem.SupportsMultiThreading || _mountOptions.SingleThread;
-                                if (singleThread)
+                                rv = singleThread switch
                                 {
-                                    rv = LibFuse.fuse_loop(_fuse);
-                                }
-                                else
+                                    true => LibFuse.fuse_loop(_fuse),
+                                    false => LibFuse.fuse_loop_mt(_fuse, clone_fd: 0),
+                                };
+                                switch (rv)
                                 {
-                                    rv = LibFuse.fuse_loop_mt(_fuse, clone_fd: 0);
-                                }
-                                if (rv == 0)
-                                {
-                                    _mountTaskCompletion.TrySetResult(null);
-                                }
-                                else
-                                {
-                                    _mountTaskCompletion.TrySetException(CreateException(nameof(LibFuse.fuse_loop), rv));
+                                    case 0:
+                                        _mountTaskCompletion.TrySetResult(null);
+                                        break;
+                                    default:
+                                        _mountTaskCompletion.TrySetException(CreateException(nameof(LibFuse.fuse_loop), rv));
+                                        break;
                                 }
                             }
                             catch (Exception e)
@@ -711,23 +705,24 @@ namespace Pgfs.Fuse
 
         public async Task<bool> UnmountAsync(int millisecondsTimeout, bool force = false)
         {
-            if (force)
+            switch (force)
             {
-                unsafe
-                {
-                    // Flag session as terminated, the event loop will terminate on the next request
-                    LibFuse.fuse_exit(_fuse);
-
-                    stat stat;
-                    fixed (byte *path = Encoding.UTF8.GetBytes(_mountPoint))
+                case true:
+                    unsafe
                     {
-                        LibC.stat(path, &stat);
+                        // Flag session as terminated, the event loop will terminate on the next request
+                        LibFuse.fuse_exit(_fuse);
+
+                        stat stat;
+                        fixed (byte *path = Encoding.UTF8.GetBytes(_mountPoint))
+                        {
+                            LibC.stat(path, &stat);
+                        }
                     }
-                }
-            }
-            else
-            {
-                LazyUnmount();
+                    break;
+                case false:
+                    LazyUnmount();
+                    break;
             }
 
             if (_fuseLoopTask.IsCompleted)
@@ -739,7 +734,7 @@ namespace Pgfs.Fuse
                 await _fuseLoopTask;
                 return true;
             }
-            else if (millisecondsTimeout > 0)
+            if (millisecondsTimeout > 0)
             {
                 await Task.WhenAny(_fuseLoopTask, Task.Delay(millisecondsTimeout));
             }

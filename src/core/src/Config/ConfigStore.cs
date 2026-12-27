@@ -86,9 +86,10 @@ public sealed class ConfigStore
 
 	/// <summary>The shared body that UPSERTs one <c>(scope, key, jsonValue)</c> as a flat row.</summary>
 	private void SaveJson(string scope, string key, string jsonValue) {
-		var user = System.Environment.UserName.IsNotNullAndNotWhiteSpace()
-			? System.Environment.UserName
-			: "pgfs";
+		var user = System.Environment.UserName.IsNotNullAndNotWhiteSpace() switch {
+			true  => System.Environment.UserName,
+			false => "pgfs",
+		};
 		// `updated_at` is generated on the client side and referenced through EXCLUDED.
 		// Because pgfs_settings is registered in the metadata through citus_add_local_table_to_metadata in a Citus
 		// environment, putting a function that is not IMMUTABLE (current_timestamp / now() and the like) into an

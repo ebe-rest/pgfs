@@ -73,10 +73,22 @@ public static class CliUtil
 			if (i + 1 >= opts.Length) {
 				throw new CliUsageException($"option '{o}' requires a value.");
 			}
+			// Stop the next option from being read as a value when the value was forgotten (with `prune --apply -f --json`,
+			// `--json` became the settings file name, was not found, and --apply ran against the default connection target).
+			if (opts[i + 1].StartsWith('-')) {
+				throw new CliUsageException($"option '{o}' requires a value ('{opts[i + 1]}' looks like an option).");
+			}
 			loaderArgs.Add(o);
 			loaderArgs.Add(opts[++i]);
 		}
 		var loader = new ConfigLoader(loaderArgs.ToArray(), Schema.AllFields, null);
+		// If the explicitly given settings file is missing, stop before touching the database. Silently going on to the default target would point an administrative command at another filesystem.
+		if (loader.MissingSettingFile != null && LooksLikeConnection(loader.MissingSettingFile)) {
+			throw new CliUsageException("the settings file was not found (it looks like a connection string, so its value is not shown). Pass the connection string with -c <connection>.");
+		}
+		if (loader.MissingSettingFile != null) {
+			throw new CliUsageException($"settings file '{loader.MissingSettingFile}' was not found.");
+		}
 		foreach (var w in loader.Warnings) {
 			Console.Error.WriteLine($"warning: {w}");
 		}

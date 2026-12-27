@@ -142,7 +142,10 @@ public static class Schema
 			SaveTo = SaveTarget.File,
 			AppliesTo = Tool.Mount | Tool.Assign,
 			ArgName = "<path>",
-			DefaultFn = () => System.OperatingSystem.IsWindows() ? "P:" : "/mnt/pgfs",
+			DefaultFn = () => System.OperatingSystem.IsWindows() switch {
+				true  => "P:",
+				false => "/mnt/pgfs",
+			},
 			Comment = "Specifies the mount point",
 		};
 

@@ -8,6 +8,7 @@ using Core;
 using Core.Api;
 using Core.Config;
 using Core.Logging;
+using Core.Utility;
 
 /// <summary>
 /// mount.pgfs entry point. Mounts PGFS via FUSE on Linux / macOS.
@@ -68,6 +69,9 @@ public static class Program
 				Console.WriteLine(AppInfo.Banner);
 				return 0;
 			}
+
+			// Core has no native OS API of its own, so the mechanism layer plugs in where service names are looked up.
+			ServiceResolver.Native = new Pgfs.Fuse.PosixServiceNative();
 
 			// Assemble the RootConfig with the new ConfigLoader. A POCO aggregate that merges CLI / TOML / DB / Default.
 			// The Setting / Logging / Database / Mount / FileSystem scopes have all been turned into Config.

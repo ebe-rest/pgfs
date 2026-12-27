@@ -21,11 +21,9 @@ namespace Pgfs.Fuse
                 if (value)
                 {
                     _bitfields |= WRITEPAGE;
+                    return;
                 }
-                else
-                {
-                    _bitfields &= ~WRITEPAGE;
-                }
+                _bitfields &= ~WRITEPAGE;
             }
         }
 
@@ -37,11 +35,9 @@ namespace Pgfs.Fuse
                 if (value)
                 {
                     _bitfields |= DIRECTIO;
+                    return;
                 }
-                else
-                {
-                    _bitfields &= ~DIRECTIO;
-                }
+                _bitfields &= ~DIRECTIO;
             }
         }
 
@@ -53,11 +49,9 @@ namespace Pgfs.Fuse
                 if (value)
                 {
                     _bitfields |= KEEPCACHE;
+                    return;
                 }
-                else
-                {
-                    _bitfields &= ~KEEPCACHE;
-                }
+                _bitfields &= ~KEEPCACHE;
             }
         }
 

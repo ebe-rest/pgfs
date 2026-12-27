@@ -239,6 +239,10 @@ public static class PruneCommand
 			return;
 		}
 		Console.WriteLine($"deleted: mounts {result.MountsDeleted} row(s) / orphan data {result.OrphanDataDeleted} row(s)");
+		if (result.MountsKept + result.OrphanDataKept > 0) {
+			// What changed after the scan. It was rechecked just before the deletion and kept (v0.2.4).
+			Console.WriteLine($"kept: mounts {result.MountsKept} row(s) (the heartbeat moved after the scan, or the row is already gone) / orphan data {result.OrphanDataKept} row(s) (referenced after the scan)");
+		}
 		if (result.SkippedBecauseLive) {
 			Console.WriteLine("(the side that deletes data was skipped for the reason above)");
 		}
@@ -316,6 +320,8 @@ public static class PruneCommand
 					mounts_deleted = r.MountsDeleted,
 					fuse_hidden_deleted = 0,
 					orphan_data_deleted = r.OrphanDataDeleted,
+					mounts_kept = r.MountsKept,
+					orphan_data_kept = r.OrphanDataKept,
 					skipped_because_live = r.SkippedBecauseLive,
 					skipped_because_unknown = r.SkippedBecauseUnknown,
 				},

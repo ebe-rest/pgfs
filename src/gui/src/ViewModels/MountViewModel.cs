@@ -1,6 +1,5 @@
 namespace Pgfs.Gui.ViewModels;
 
-using System.Globalization;
 using System.Text;
 using System.Text.Json.Nodes;
 using Pgfs.Core.Api;
@@ -22,9 +21,9 @@ public sealed class MountViewModel
 	public long Pid => this.info.Pid;
 	public string Mode => this.info.Mode;
 	public string Mountpoint => this.info.Mountpoint;
-	public string Uptime => FormatDuration(this.info.UptimeSeconds);
-	public string HeartbeatAge => FormatDuration(this.info.HeartbeatAgeSeconds);
-	public string Live => YesNo(this.info.Live);
+	public string Uptime => StatusFormat.FormatDuration(this.info.UptimeSeconds);
+	public string HeartbeatAge => StatusFormat.FormatDuration(this.info.HeartbeatAgeSeconds);
+	public string Live => StatusFormat.YesNo(this.info.Live);
 
 	/// <summary>The Layer 3 text shown in the Process detail panel on selection (the cache statistics plus the effective config).</summary>
 	public string Detail => this.BuildDetail();
@@ -38,7 +37,7 @@ public sealed class MountViewModel
 		sb.Append('\n').Append(this.Mountpoint).Append('\n');
 		sb.Append("uptime ").Append(this.Uptime).Append("   heartbeat ").Append(this.HeartbeatAge).Append(" ago\n\n");
 
-		var stats = SafeParse(this.info.StatsJson) as JsonObject;
+		var stats = StatusFormat.SafeParse(this.info.StatsJson) as JsonObject;
 		if (stats == null) {
 			sb.Append("(no stats snapshot — press Refresh to ping)\n");
 			return sb.ToString();
@@ -48,16 +47,16 @@ public sealed class MountViewModel
 		AppendCache(sb, "content cache", stats["content"] as JsonObject, true);
 		var notify = stats["notify"] as JsonObject;
 		if (notify != null) {
-			sb.Append("notify        : listen=").Append(OnOff(NodeBool(notify["control_listen"])))
-			  .Append(" data=").Append(OnOff(NodeBool(notify["data_enabled"])))
-			  .Append(" connected=").Append(YesNo(NodeBool(notify["connected"]))).Append('\n');
+			sb.Append("notify        : listen=").Append(StatusFormat.OnOff(StatusFormat.NodeBool(notify["control_listen"])))
+			  .Append(" data=").Append(StatusFormat.OnOff(StatusFormat.NodeBool(notify["data_enabled"])))
+			  .Append(" connected=").Append(StatusFormat.YesNo(StatusFormat.NodeBool(notify["connected"]))).Append('\n');
 		}
 
-		var cfg = SafeParse(this.info.ConfigJson) as JsonObject;
+		var cfg = StatusFormat.SafeParse(this.info.ConfigJson) as JsonObject;
 		if (cfg != null && cfg.Count > 0) {
 			sb.Append("\neffective config:\n");
 			foreach (var kv in cfg) {
-				sb.Append("  ").Append(kv.Key).Append(" = ").Append(ConfigVal(kv.Value)).Append('\n');
+				sb.Append("  ").Append(kv.Key).Append(" = ").Append(StatusFormat.ConfigVal(kv.Value)).Append('\n');
 			}
 		}
 		return sb.ToString();
@@ -68,8 +67,8 @@ public sealed class MountViewModel
 		if (inode == null) { return; }
 		var negHits = inode["negativeHits"];
 		if (negHits == null) { return; }
-		var entries = NodeLong(inode["negativeEntries"]);
-		var hits = NodeLong(negHits);
+		var entries = StatusFormat.NodeLong(inode["negativeEntries"]);
+		var hits = StatusFormat.NodeLong(negHits);
 		if (entries == 0 && hits == 0) { return; }
 		sb.Append("negative      : ").Append(entries).Append(" entries / ").Append(hits).Append(" hit\n");
 	}
@@ -78,101 +77,22 @@ public sealed class MountViewModel
 		if (c == null) {
 			return;
 		}
-		var hits = NodeLong(c["hits"]);
-		var misses = NodeLong(c["misses"]);
+		var hits = StatusFormat.NodeLong(c["hits"]);
+		var misses = StatusFormat.NodeLong(c["misses"]);
 		sb.Append(label).Append(" : ");
-		if (isContent) {
-			sb.Append(NodeLong(c["entries"])).Append(" chunks / ").Append(FormatBytes(NodeLong(c["bytes"])))
-			  .Append(" / max ").Append(FormatBytes(NodeLong(c["maxBytes"])));
-		} else {
-			sb.Append(NodeLong(c["entries"])).Append(" entries / cap ").Append(NodeLong(c["capacity"]));
-		}
-		sb.Append(" / hit ").Append(HitRatio(hits, misses))
+		AppendCacheSize(sb, c, isContent);
+		sb.Append(" / hit ").Append(StatusFormat.HitRatio(hits, misses))
 		  .Append(" (").Append(hits).Append(" hit, ").Append(misses).Append(" miss, ")
-		  .Append(NodeLong(c["evictions"])).Append(" evict)\n");
+		  .Append(StatusFormat.NodeLong(c["evictions"])).Append(" evict)\n");
 	}
 
-	private static JsonNode? SafeParse(string? raw) {
-		if (string.IsNullOrWhiteSpace(raw)) {
-			return null;
+	/// <summary>The cache usage and its limit. content is shown as a chunk count and bytes, inode as an entry count.</summary>
+	private static void AppendCacheSize(StringBuilder sb, JsonObject c, bool isContent) {
+		if (isContent) {
+			sb.Append(StatusFormat.NodeLong(c["entries"])).Append(" chunks / ").Append(StatusFormat.FormatBytes(StatusFormat.NodeLong(c["bytes"])))
+			  .Append(" / max ").Append(StatusFormat.FormatBytes(StatusFormat.NodeLong(c["maxBytes"])));
+			return;
 		}
-		try {
-			return JsonNode.Parse(raw);
-		} catch {
-			return null;
-		}
-	}
-
-	private static long NodeLong(JsonNode? n) {
-		if (n is JsonValue v && v.TryGetValue<long>(out var l)) {
-			return l;
-		}
-		return -1;
-	}
-
-	private static bool NodeBool(JsonNode? n) {
-		return n is JsonValue v && v.TryGetValue<bool>(out var b) && b;
-	}
-
-	private static string ConfigVal(JsonNode? v) {
-		if (v is JsonValue jv && jv.TryGetValue<string>(out var s)) {
-			return s;
-		}
-		return v?.ToJsonString() ?? "null";
-	}
-
-	private static string OnOff(bool b) {
-		return b switch {
-			true  => "on",
-			false => "off",
-		};
-	}
-
-	private static string YesNo(bool b) {
-		return b switch {
-			true  => "yes",
-			false => "no",
-		};
-	}
-
-	private static string HitRatio(long hits, long misses) {
-		var total = hits + misses;
-		if (total <= 0) {
-			return "n/a";
-		}
-		return (100.0 * hits / total).ToString("0.0", CultureInfo.InvariantCulture) + "%";
-	}
-
-	private static string FormatDuration(long seconds) {
-		if (seconds < 0) {
-			return "?";
-		}
-		if (seconds < 60) {
-			return $"{seconds}s";
-		}
-		if (seconds < 3600) {
-			return $"{seconds / 60}m{seconds % 60}s";
-		}
-		if (seconds < 86400) {
-			return $"{seconds / 3600}h{(seconds % 3600) / 60}m";
-		}
-		return $"{seconds / 86400}d{(seconds % 86400) / 3600}h";
-	}
-
-	private static string FormatBytes(long bytes) {
-		if (bytes < 0) {
-			return "?";
-		}
-		string[] units = { "B", "KiB", "MiB", "GiB", "TiB", "PiB" };
-		double v = bytes;
-		var u = 0;
-		while (v >= 1024 && u < units.Length - 1) {
-			v /= 1024;
-			u++;
-		}
-		if (u == 0) {
-			return $"{bytes} B";
-		}
-		return $"{v.ToString("0.0", CultureInfo.InvariantCulture)} {units[u]}";
+		sb.Append(StatusFormat.NodeLong(c["entries"])).Append(" entries / cap ").Append(StatusFormat.NodeLong(c["capacity"]));
 	}
 }

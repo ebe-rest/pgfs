@@ -16,6 +16,7 @@ trim_trailing_whitespace = true
 # ternary"), so turning them off only stops the tooling from introducing one. Rejecting a
 # hand-written ternary needs a Roslyn analyzer (measured: even with these two lines plus
 # EnforceCodeStyleInBuild=true, a hand-written ternary is reported zero times).
+# Hand-written ternaries and `else` are found with a check script that counts them lexically.
 dotnet_style_prefer_conditional_expression_over_assignment = false:suggestion
 dotnet_style_prefer_conditional_expression_over_return = false:suggestion
 csharp_new_line_before_members_in_object_initializers = false

@@ -552,6 +552,9 @@ public sealed partial class FileSystem : IDokanOperations2, IDisposable
 				if (existing.IsDirectory) {
 					return DokanResult.AccessDenied;
 				}
+				if (IsSymlink(existing)) {
+					return this.RejectSymlinkWrite(path, "overwriting create");
+				}
 				// Returning success when the truncate failed would look like "overwritten successfully" while the old content is still there.
 				if (!this.api.TruncateData(existing, 0)) {
 					Core.Logging.Logger.Error("CreateFile(Create): the truncate failed: ", path);
@@ -594,6 +597,9 @@ public sealed partial class FileSystem : IDokanOperations2, IDisposable
 			}
 			if (existing.IsDirectory) {
 				return DokanResult.AccessDenied;
+			}
+			if (IsSymlink(existing)) {
+				return this.RejectSymlinkWrite(path, "truncating open");
 			}
 			if (!this.api.TruncateData(existing, 0)) {
 				Core.Logging.Logger.Error("CreateFile(Truncate): the truncate failed: ", path);
@@ -659,8 +665,11 @@ public sealed partial class FileSystem : IDokanOperations2, IDisposable
 			gname = this.users.DefaultGname;
 		}
 		// The permissions default to a Linux-like 0755 (a directory) / 0644 (a file)
-		Inode? created;
-		if (asDirectory) {
+		var fileMode = ((attributes & FileAttributes.ReadOnly) != 0) switch {
+			true  => 0x124 /*0444*/,
+			false => 0x1A4 /*0644*/,
+		};
+		var created = asDirectory switch {
 			// **mkdir is deliberately left asynchronous** (Core's `Api.CreateDirectory` uses `exclusive: false`).
 			// Making it synchronous would mean **no pending directory can come into existence in principle, which
 			// turns the ancestor-chain INSERT and the adoption of an existing id for dir/dir (Rekey) into unreachable
@@ -669,22 +678,14 @@ public sealed partial class FileSystem : IDokanOperations2, IDisposable
 			// **By default the database's unique constraint `(parent_id, name)` rejects a same-name mkdir.**
 			// Only with `write_back_metadata` on does room remain for a collision to turn into a success through
 			// pending adoption (docs/design/windows-parity.md, on not making `mkdir` synchronous).
-			created = this.api.CreateDirectory(parent.Id, name, uname, gname, 0x1ED); // 0755
-			if (created == null) {
-				return DokanResult.AlreadyExists;
-			}
-			info.IsDirectory = true;
-		} else {
-			var mode = ((attributes & FileAttributes.ReadOnly) != 0) switch {
-				true  => 0x124 /*0444*/,
-				false => 0x1A4 /*0644*/,
-			};
-			created = this.api.CreateFile(parent.Id, name, uname, gname, mode, exclusive);
-			if (created == null) {
-				// The loser of an exclusive create (a unique constraint violation) lands here too = the correct failure of CREATE_NEW.
-				return DokanResult.AlreadyExists;
-			}
+			true  => this.api.CreateDirectory(parent.Id, name, uname, gname, 0x1ED), // 0755
+			false => this.api.CreateFile(parent.Id, name, uname, gname, fileMode, exclusive),
+		};
+		if (created == null) {
+			// The loser of an exclusive create (a unique constraint violation) lands here too = the correct failure of CREATE_NEW.
+			return DokanResult.AlreadyExists;
 		}
+		if (asDirectory) { info.IsDirectory = true; }
 		// Cache it under the full path so the immediately following getattr does not hit the DB.
 		this.api.InodeCache.Put(created, path);
 		this.AttachHandle(created, audit, caller, writeThrough, ref info);
@@ -704,19 +705,19 @@ public sealed partial class FileSystem : IDokanOperations2, IDisposable
 		// If it is already gone the re-resolution returns null and this whole clause is skipped.
 		if (info.DeletePending && info.Context is OpenFileContext open && this.api.TryResolveHandle(open) is Inode inode) {
 			try {
-				if (inode.IsDirectory) {
-					if (this.api.IsDirectoryEmpty(inode.Id)) {
-						this.api.DeleteInode(inode);
-						this.NotifyLocalDelete(fileNamePtr, isDirectory: true);
-					}
-				} else {
-					this.api.DeleteInode(inode);
-					this.NotifyLocalDelete(fileNamePtr, isDirectory: false);
-				}
+				this.DeleteOnCleanup(fileNamePtr, inode);
 			} catch (Exception ex) {
 				Core.Logging.Logger.Error("Cleanup delete failed: ", ex);
 			}
 		}
+	}
+
+	/// <summary>The actual deletion in Cleanup. A directory that is not empty is left alone (and no notification is sent).</summary>
+	private void DeleteOnCleanup(ReadOnlyNativeMemory<char> fileNamePtr, Inode inode) {
+		var isDirectory = inode.IsDirectory;
+		if (isDirectory && !this.api.IsDirectoryEmpty(inode.Id)) { return; }
+		this.api.DeleteInode(inode);
+		this.NotifyLocalDelete(fileNamePtr, isDirectory);
 	}
 
 	/// <summary>
@@ -915,6 +916,30 @@ public sealed partial class FileSystem : IDokanOperations2, IDisposable
 		}
 	}
 
+	/// <summary>
+	/// Whether the inode is a symbolic link. The Windows side has no implementation that follows symlinks (a known
+	/// limitation), so opening the path returns **the inode of the link itself**. Writing a body to that inode attaches
+	/// data to the link, not to its target.
+	/// <para>
+	/// <c>Mode.IsFile</c> only looks at the <c>S_IFREG</c> bit, so it is true for a symlink (<c>S_IFLNK</c> = 0xA000) too.
+	/// The type is compared over all 4 bits of <c>S_IFMT</c>.
+	/// </para>
+	/// </summary>
+	private static bool IsSymlink(Inode inode) {
+		return (inode.Mode & 0xF000) == Mode.S_IFLNK;
+	}
+
+	/// <summary>
+	/// **Refuses writing to and truncating a symlink.** It used to be let through, so writing to the name of a symlink
+	/// from Windows attached a body to the link's inode, while on Linux it was still a link (the content is not visible) -
+	/// an inconsistent state.
+	/// Deletion, rename and changes of attributes and times are not refused (they make sense as operations on the link itself).
+	/// </summary>
+	private NtStatus RejectSymlinkWrite(string path, string what) {
+		Core.Logging.Logger.Warning("refused ", what, " on a symbolic link (Windows cannot follow it to its target): ", path);
+		return DokanResult.AccessDenied;
+	}
+
 	public NtStatus WriteFile(
 		ReadOnlyNativeMemory<char> fileNamePtr,
 		ReadOnlyNativeMemory<byte> buffer,
@@ -931,6 +956,10 @@ public sealed partial class FileSystem : IDokanOperations2, IDisposable
 		if (inode.IsDirectory) {
 			bytesWritten = 0;
 			return DokanResult.AccessDenied;
+		}
+		if (IsSymlink(inode)) {
+			bytesWritten = 0;
+			return this.RejectSymlinkWrite(path, "write");
 		}
 		try {
 			bytesWritten = this.WriteAt(inode, offset, buffer.Span, ref info);
@@ -1268,6 +1297,9 @@ public sealed partial class FileSystem : IDokanOperations2, IDisposable
 		if (inode.IsDirectory) {
 			return DokanResult.AccessDenied;
 		}
+		if (IsSymlink(inode)) {
+			return this.RejectSymlinkWrite(path, "truncate");
+		}
 		// Shrinking destroys, growing is new data. Core refuses both during the error state, so they are refused here first.
 		if (this.BlocksDestroy(inode, "truncate")) {
 			return DokanResult.Error;
@@ -1295,6 +1327,9 @@ public sealed partial class FileSystem : IDokanOperations2, IDisposable
 		}
 		if (inode.IsDirectory) {
 			return DokanResult.AccessDenied;
+		}
+		if (IsSymlink(inode)) {
+			return this.RejectSymlinkWrite(path, "allocation change");
 		}
 		if (length >= inode.Size) {
 			Logger.Debug("SetAllocationSize: a growing request does not change EOF: ", path, " ", length);

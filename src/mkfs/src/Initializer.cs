@@ -713,7 +713,7 @@ public partial class Initializer
 		var exists = (await Pg.QueryAsync<uint>(
 			this.connectionString,
 			"SELECT oid FROM pg_namespace WHERE nspname = @name",
-			new { name = schemaName }
+			new { name = Pg.FoldIdentifier(schemaName) }
 		)).Any();
 
 		if (exists) {
@@ -978,15 +978,20 @@ public partial class Initializer
 			Logger.Information($"  {qualified} is already under Citus management - skipping");
 			return;
 		}
-		string sql;
-		if (coLocateWith != null) {
-			var qCo = Pg.QuoteIdentifier(schemaName) + "." + Pg.QuoteIdentifier(coLocateWith);
-			sql = $"SELECT create_distributed_table('{qualified}', '{distributionColumn}', colocate_with => '{qCo}')";
-			Logger.Information($"  {qualified} → distributed by {distributionColumn} (co-located with {qCo})");
-		} else {
-			sql = $"SELECT create_distributed_table('{qualified}', '{distributionColumn}')";
-			Logger.Information($"  {qualified} → distributed by {distributionColumn}");
-		}
+		// colocate_with is added only when there is a co-location target. Without one, the statement and the log line stay without it.
+		var qCo = (coLocateWith == null) switch {
+			true  => "",
+			false => Pg.QuoteIdentifier(schemaName) + "." + Pg.QuoteIdentifier(coLocateWith ?? ""),
+		};
+		var sql = (coLocateWith == null) switch {
+			true  => $"SELECT create_distributed_table('{qualified}', '{distributionColumn}')",
+			false => $"SELECT create_distributed_table('{qualified}', '{distributionColumn}', colocate_with => '{qCo}')",
+		};
+		var coLocateNote = (coLocateWith == null) switch {
+			true  => "",
+			false => $" (co-located with {qCo})",
+		};
+		Logger.Information($"  {qualified} → distributed by {distributionColumn}{coLocateNote}");
 		// The shard count / replication factor are decided by session GUCs (the values in effect when
 		// create_distributed_table runs are the ones that stick).
 		// **Sending them in the same command is the point**: Pg.ExecuteAsync takes a connection from the pool
@@ -1394,7 +1399,7 @@ public partial class Initializer
 				JOIN pg_namespace n ON n.oid = c.relnamespace
 				WHERE c.relname = @name AND n.nspname = @schema
 			",
-			new { name = tableName, schema = schemaName }
+			new { name = Pg.FoldIdentifier(tableName), schema = Pg.FoldIdentifier(schemaName) }
 		)).Any();
 
 		if (exists) {

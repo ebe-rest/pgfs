@@ -158,6 +158,31 @@ public static partial class Pg
 		return identifier;
 	}
 
+	/// <summary>
+	/// **What PostgreSQL actually calls** a name issued through <see cref="QuoteIdentifier"/>.
+	/// <para>
+	/// <see cref="QuoteIdentifier"/> only quotes a name that contains a space, a quote and so on. PostgreSQL **folds an
+	/// unquoted name to lower case** (what <c>CREATE SCHEMA MyFS</c> creates is <c>myfs</c>). When looking up the catalog
+	/// (<c>pg_namespace</c> and so on) by string to see "does it exist already", compare with **this folded name**, not
+	/// with the name that was given. Comparing with the name as given makes a name with upper case look "absent", and the
+	/// second <c>CREATE</c> fails with "already exists" (mkfs up to v0.2.3).
+	/// </para>
+	/// <para>
+	/// Only ASCII A-Z is folded (PostgreSQL too folds only ASCII in a multibyte encoding).
+	/// </para>
+	/// </summary>
+	public static string FoldIdentifier(string identifier) {
+		// A name that gets quoted stays exactly as written.
+		if (QuoteIdentifier(identifier) != identifier) { return identifier; }
+		return string.Create(identifier.Length, identifier, static (span, source) => {
+			for (var i = 0; i < source.Length; i++) {
+				var c = source[i];
+				if (c >= 'A' && c <= 'Z') { c = (char)(c + ('a' - 'A')); }
+				span[i] = c;
+			}
+		});
+	}
+
 	public static string QuoteLiteral(object? literal) {
 		if (literal == null) {
 			return "NULL";

@@ -48,20 +48,18 @@ namespace Pgfs.Fuse
                 {
                     _fillDelegate(_buffer, bytesPtr, null, 0, 0);
                 }
+                return;
             }
-            else
+            if (name.Length > FUSE_NAME_MAX)
             {
-                if (name.Length > FUSE_NAME_MAX)
-                {
-                    ThrowNameTooLongException();
-                }
-                Span<byte> buffer = stackalloc byte[name.Length + 1];
-                name.CopyTo(buffer);
-                buffer[name.Length] = 0;
-                fixed (byte* bytesPtr = buffer)
-                {
-                    _fillDelegate(_buffer, bytesPtr, null, 0, 0);
-                }
+                ThrowNameTooLongException();
+            }
+            Span<byte> buffer = stackalloc byte[name.Length + 1];
+            name.CopyTo(buffer);
+            buffer[name.Length] = 0;
+            fixed (byte* bytesPtr = buffer)
+            {
+                _fillDelegate(_buffer, bytesPtr, null, 0, 0);
             }
         }
 

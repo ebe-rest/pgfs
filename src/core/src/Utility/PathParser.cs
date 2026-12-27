@@ -11,31 +11,28 @@ using System.Text;
 /// <remarks>
 /// <see cref="NameList"/> is the array of names of each normalized path entry.
 /// </remarks>
-public class PathParser
-{
-	private static readonly string _defaultSeparator = System.IO.Path.DirectorySeparatorChar.ToString();
+public class PathParser {
+	private static readonly string defaultSeparator = System.IO.Path.DirectorySeparatorChar.ToString();
 	private static readonly SearchValues<char> searchWildcard = SearchValues.Create('*', '?');
 
-	private readonly Lazy<(string path, string separator)> _original;
-	private readonly Lazy<(string name, bool has)> _drive;
-	private readonly Lazy<(string path, bool absolute)> _root;
-	private readonly Lazy<(string[] items, int firstWildcardAt)> _nameList;
-	private readonly ConcurrentDictionary<string, string[]> _pathListDictionary = [];
+	private readonly Lazy<(string path, string separator)> original;
+	private readonly Lazy<(string name, bool has)> drive;
+	private readonly Lazy<(string path, bool absolute)> root;
+	private readonly Lazy<(string[] items, int firstWildcardAt)> nameList;
+	private readonly ConcurrentDictionary<string, string[]> pathListDictionary = [];
 
-	private class ConstructorParams
-	{
+	private class ConstructorParams {
 		public required Lazy<(string path, string separator)> original;
 		public required Lazy<(string name, bool has)> drive;
 		public required Lazy<(string path, bool absolute)> root;
 		public required Lazy<(string[] items, int firstWildcardAt)> nameList;
 	}
 
-	private PathParser(ConstructorParams args)
-	{
-		this._original = args.original;
-		this._drive = args.drive;
-		this._root = args.root;
-		this._nameList = args.nameList;
+	private PathParser(ConstructorParams args) {
+		this.original = args.original;
+		this.drive = args.drive;
+		this.root = args.root;
+		this.nameList = args.nameList;
 		this.NameAt = new(this.GetNameAt);
 		this.PathListWith = new(this.GetPathListWith);
 		this.PathAtWith = new(this.GetPathAtWith);
@@ -48,29 +45,25 @@ public class PathParser
 	/// </summary>
 	/// <param name="path">The path string to parse.</param>
 	/// <param name="separator">The path separator (e.g. "/", "\").</param>
-	private static ConstructorParams FromPathInternal(string path, string separator)
-	{
+	private static ConstructorParams FromPathInternal(string path, string separator) {
 		var offset = 0;
 		var original_ = new Lazy<( string path, string separator )>(() => (path, separator));
 		var drive_ = new Lazy<( string name, bool has )>(ParseDrive);
 		var root_ = new Lazy<( string path, bool absolute )>(ParseRoot);
 		var nameList_ = new Lazy<( string[] items, int firstWildcardAt )>(ParseNameList);
 
-		return new ConstructorParams
-		{
+		return new ConstructorParams {
 			original = original_,
 			drive = drive_,
 			root = root_,
 			nameList = nameList_
 		};
 
-		( string name, bool has ) ParseDrive()
-		{
+		( string name, bool has ) ParseDrive() {
 			var original = original_.Value;
 			var remain = original.path.AsSpan();
 
-			if (remain.Length < 2 || !char.IsLetter(remain[0]) || remain[1] != ':')
-			{
+			if (remain.Length < 2 || !char.IsLetter(remain[0]) || remain[1] != ':') {
 				return (string.Empty, false);
 			}
 
@@ -78,15 +71,13 @@ public class PathParser
 			return (remain[..2].ToString(), true);
 		}
 
-		( string path, bool isAbsolute ) ParseRoot()
-		{
+		( string path, bool isAbsolute ) ParseRoot() {
 			var original = original_.Value;
 			var drive = drive_.Value;
 			var remain = original.path.AsSpan(offset);
 			var separator = original.separator.AsSpan();
 
-			if (!remain.StartsWith(separator))
-			{
+			if (!remain.StartsWith(separator)) {
 				return (drive.name, false);
 			}
 
@@ -94,14 +85,12 @@ public class PathParser
 			return (string.Concat((ReadOnlySpan<char>)drive.name, separator), true);
 		}
 
-		( string[] items, int firstWildcardAt ) ParseNameList()
-		{
+		( string[] items, int firstWildcardAt ) ParseNameList() {
 			var original = original_.Value;
 			var root = root_.Value;
 			var remain = original.path.AsSpan(offset);
 
-			if (remain.IsEmpty)
-			{
+			if (remain.IsEmpty) {
 				return ([root.path], 0);
 			}
 
@@ -109,34 +98,28 @@ public class PathParser
 			var stack = new List<Range>(16);
 			var count = 0;
 
-			foreach (var r in remain.Split(separator))
-			{
+			foreach (var r in remain.Split(separator)) {
 				var s = remain[r];
 
-				if (s.IsEmpty || s is ".")
-				{
+				if (s.IsEmpty || s is ".") {
 					continue;
 				}
 
-				if (s is "..")
-				{
-					if (count > 0)
-					{
+				if (s is "..") {
+					if (count > 0) {
 						--count;
 					}
 
 					continue;
 				}
 
-				if (count >= stack.Count)
-				{
-					stack.Add(r);
-				}
-				else
-				{
+				if (count < stack.Count) {
 					stack[count] = r;
+					++count;
+					continue;
 				}
 
+				stack.Add(r);
 				++count;
 			}
 
@@ -145,14 +128,11 @@ public class PathParser
 
 			items[0] = root.path;
 
-			for (var i = 1; i <= count; i++)
-			{
+			for (var i = 1; i <= count; i++) {
 				var name = remain[stack[i - 1]];
 
-				if (firstWildcardAt == count)
-				{
-					if (name.ContainsAny(searchWildcard))
-					{
+				if (firstWildcardAt == count) {
+					if (name.ContainsAny(searchWildcard)) {
 						firstWildcardAt = i;
 					}
 				}
@@ -205,7 +185,7 @@ public class PathParser
 	/// </summary>
 	/// <param name="path">The path string to parse.</param>
 	public static PathParser FromPath(string path)
-		=> new(FromPathInternal(path, _defaultSeparator));
+		=> new(FromPathInternal(path, defaultSeparator));
 
 	/// <summary>
 	/// Begins parsing with the given path and separator.
@@ -213,18 +193,14 @@ public class PathParser
 	/// <param name="path">The path string to parse.</param>
 	/// <param name="separator">The path separator (e.g. "/", "\").</param>
 	public PathParser(string path, string separator)
-		: this(FromPathInternal(path, separator))
-	{
-	}
+		: this(FromPathInternal(path, separator)) { }
 
 	/// <summary>
 	/// Begins parsing with the given path, using the OS default path separator.
 	/// </summary>
 	/// <param name="path">The path string to parse.</param>
 	public PathParser(string path)
-		: this(FromPathInternal(path, _defaultSeparator))
-	{
-	}
+		: this(FromPathInternal(path, defaultSeparator)) { }
 
 	/// <summary>
 	/// Builds a PathParser from a NameList-form array.
@@ -240,12 +216,10 @@ public class PathParser
 	/// <li>No other combinations exist.</li>
 	/// </ul>
 	/// </remarks>
-	public static PathParser FromNameList(IReadOnlyList<string> nameList, string separator)
-	{
+	public static PathParser FromNameList(IReadOnlyList<string> nameList, string separator) {
 		var parsed = new Lazy<(string driveName, bool hasDrive, string rootPath, bool absolute, string[] nameList, int firstWildcardAt)>(ParseNameList);
 		return new PathParser(
-			new ConstructorParams
-			{
+			new ConstructorParams {
 				original = new(ParseOriginal),
 				drive = new(() => (parsed.Value.driveName, parsed.Value.hasDrive)),
 				root = new(() => (parsed.Value.rootPath, parsed.Value.absolute)),
@@ -253,23 +227,18 @@ public class PathParser
 			}
 		);
 
-		(string path, string separator) ParseOriginal()
-		{
-			if (nameList.Count == 0)
-			{
+		(string path, string separator) ParseOriginal() {
+			if (nameList.Count == 0) {
 				throw new ArgumentException("nameList must not be empty");
 			}
-			if (nameList.Count == 1)
-			{
+			if (nameList.Count == 1) {
 				return (nameList[0], separator);
 			}
 			return (string.Join(separator, nameList), separator);
 		}
 
-		(string driveName, bool hasDrive, string rootPath, bool absolute, string[] items, int firstWildcardAt) ParseNameList()
-		{
-			if (nameList.Count == 0)
-			{
+		(string driveName, bool hasDrive, string rootPath, bool absolute, string[] items, int firstWildcardAt) ParseNameList() {
+			if (nameList.Count == 0) {
 				return (string.Empty, false, string.Empty, false, Array.Empty<string>(), int.MaxValue);
 			}
 
@@ -278,8 +247,7 @@ public class PathParser
 			var rootPath = new StringBuilder(cursor.Length);
 			var driveName = string.Empty;
 			var hasDrive = false;
-			if (cursor.Length >= 2 && char.IsLetter(cursor[0]) && cursor[1] == ':')
-			{
+			if (cursor.Length >= 2 && char.IsLetter(cursor[0]) && cursor[1] == ':') {
 				rootPath.Append(driveName);
 				driveName = cursor[..2].ToString();
 				hasDrive = true;
@@ -287,8 +255,7 @@ public class PathParser
 			}
 
 			var absolute = false;
-			if (cursor.Length >= separator.Length && cursor.StartsWith(separator))
-			{
+			if (cursor.Length >= separator.Length && cursor.StartsWith(separator)) {
 				rootPath.Append(separator);
 				absolute = true;
 				cursor = cursor[..separator.Length];
@@ -296,13 +263,10 @@ public class PathParser
 
 			var stack = new Stack<string>(nameList.Count);
 			stack.Push(rootPath.ToString());
-			for (var index = 0;;)
-			{
-				while (cursor.IsEmpty)
-				{
+			for (var index = 0;;) {
+				while (cursor.IsEmpty) {
 					++index;
-					if (index >= nameList.Count)
-					{
+					if (index >= nameList.Count) {
 						goto next;
 					}
 
@@ -311,23 +275,21 @@ public class PathParser
 
 				ReadOnlySpan<char> current;
 				var offset = cursor.IndexOf(separator);
-				if (offset != -1)
-				{
-					current = cursor[..offset].ToString();
-					cursor = cursor[(offset + separator.Length) .. ^1];
-				}
-				else
-				{
-					current = cursor;
-					cursor = ReadOnlySpan<char>.Empty;
+				switch (offset) {
+					case -1:
+						current = cursor;
+						cursor = ReadOnlySpan<char>.Empty;
+						break;
+					default:
+						current = cursor[..offset].ToString();
+						cursor = cursor[(offset + separator.Length) .. ^1];
+						break;
 				}
 
-				if (current.IsEmpty || current is ".")
-				{
+				if (current.IsEmpty || current is ".") {
 					continue;
 				}
-				if (current is "..")
-				{
+				if (current is "..") {
 					stack.Pop();
 					continue;
 				}
@@ -345,45 +307,45 @@ public class PathParser
 	/// The original path string passed to the constructor.
 	/// </summary>
 	public string Original
-		=> this._original.Value.path;
+		=> this.original.Value.path;
 
 	/// <summary>
 	/// The original separator used for parsing the path.
 	/// </summary>
 	public string Separator
-		=> this._original.Value.separator;
+		=> this.original.Value.separator;
 
 	/// <summary>
 	/// The drive-letter part of the path. Returns an empty string if there is no drive.
 	/// e.g. "C:", "D:", ""
 	/// </summary>
 	public string Drive
-		=> this._drive.Value.name;
+		=> this.drive.Value.name;
 
 	/// <summary>
 	/// Indicates whether the path contains a drive letter.
 	/// </summary>
 	public bool HasDrive
-		=> this._drive.Value.has;
+		=> this.drive.Value.has;
 
 	/// <summary>
 	/// The root part when it is an absolute path (may include the drive letter).
 	/// e.g. "/" (Linux/UNIX), "C:\" (Windows)
 	/// </summary>
 	public string Root
-		=> this._root.Value.path;
+		=> this.root.Value.path;
 
 	/// <summary>
 	/// Indicates whether the path starts as an absolute path.
 	/// </summary>
 	public bool Absolute
-		=> this._root.Value.absolute;
+		=> this.root.Value.absolute;
 
 	/// <summary>
 	/// The list of each entry of the normalized path. The first element contains the root part.
 	/// </summary>
 	public string[] NameList
-		=> this._nameList.Value.items;
+		=> this.nameList.Value.items;
 
 	/// <summary>
 	/// Gets the path entry at the given index.
@@ -393,7 +355,7 @@ public class PathParser
 	/// <seealso cref="NameAt"/>
 	/// <seealso cref="this"/>
 	private string GetNameAt(int index)
-		=> this._nameList.Value.items[index];
+		=> this.nameList.Value.items[index];
 
 	/// <summary>
 	/// Gets the path entry at the given index.
@@ -417,13 +379,13 @@ public class PathParser
 	/// Returns int.MaxValue if no wildcard is present.
 	/// </summary>
 	public int FirstWildcardAt
-		=> this._nameList.Value.firstWildcardAt;
+		=> this.nameList.Value.firstWildcardAt;
 
 	/// <summary>
 	/// The number of path entries (including the root part).
 	/// </summary>
 	public int Count
-		=> this._nameList.Value.items.Length;
+		=> this.nameList.Value.items.Length;
 
 	/// <summary>
 	/// An indexer that gets the array of hierarchical paths rejoined with the given separator.
@@ -432,40 +394,35 @@ public class PathParser
 	/// <param name="separator">The separator used for rejoining.</param>
 	/// <returns>The array of joined paths per level.</returns>
 	/// <seealso cref="PathListWith"/>
-	private string[] GetPathListWith(string separator)
-	{
-		return this._pathListDictionary.GetOrAdd(separator, ParsePathListWith);
+	private string[] GetPathListWith(string separator) {
+		return this.pathListDictionary.GetOrAdd(separator, ParsePathListWith);
 
-		string[] ParsePathListWith(string separator)
-		{
-			var nameList = this._nameList.Value.items;
+		string[] ParsePathListWith(string separator) {
+			var nameList = this.nameList.Value.items;
 			var length = nameList.Length;
 			var path = new StringBuilder(this.Original.Length + (this.Separator.Length - separator.Length) * length);
-			path.Append(this._drive.Value.name);
+			path.Append(this.drive.Value.name);
 
 			// If it is an absolute path, always prepend the root separator.
 			// (The old code conditioned on `separator != this.Separator`, but that meant e.g. on Linux with
 			//  this.Separator="/", pathList[0] became "" and pathList[1] became "dir1" instead of "/dir1",
 			//  so it no longer hit InodeCache's path cache.)
-			if (this._root.Value.absolute)
-			{
+			if (this.root.Value.absolute) {
 				path.Append(separator);
 			}
 
 			var pathList = new string[length];
 			pathList[0] = path.ToString();
 
-			if (length >= 2)
-			{
+			if (length >= 2) {
 				pathList[1] = path.Append(nameList[1]).ToString();
 
-				for (var i = 2; i < length; i++)
-				{
+				for (var i = 2; i < length; i++) {
 					pathList[i] = path.Append(separator).Append(nameList[i]).ToString();
 				}
 			}
 
-			this._pathListDictionary[separator] = pathList;
+			this.pathListDictionary[separator] = pathList;
 			return pathList;
 		}
 	}
@@ -549,22 +506,18 @@ public class PathParser
 	/// Otherwise, <paramref name="parser"/>'s contents (excluding the root) are inserted at the given position.
 	/// </remarks>
 	[Pure]
-	public PathParser Insert(int position, PathParser parser)
-	{
-		if (position < 0)
-		{
+	public PathParser Insert(int position, PathParser parser) {
+		if (position < 0) {
 			position = 0;
 		}
 
 		var nameList = this.NameList;
-		if (position > nameList.Length)
-		{
+		if (position > nameList.Length) {
 			position = nameList.Length;
 		}
 
 		var insertNames = parser.NameList;
-		switch (position)
-		{
+		switch (position) {
 			case 0:
 				return FromNameList(insertNames[..position].Concat(nameList[1..]).ToArray(), this.Separator);
 			default:
@@ -579,16 +532,13 @@ public class PathParser
 	/// <param name="path">The path string to insert. Its separator must be <see cref="Separator"/>.</param>
 	/// <returns>A new <see cref="PathParser"/> instance.</returns>
 	[Pure]
-	public PathParser Insert(int position, string path)
-	{
-		if (position < 0)
-		{
+	public PathParser Insert(int position, string path) {
+		if (position < 0) {
 			position = 0;
 		}
 
 		var nameList = this.NameList;
-		if (position > nameList.Length)
-		{
+		if (position > nameList.Length) {
 			position = nameList.Length;
 		}
 

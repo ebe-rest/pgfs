@@ -73,31 +73,7 @@ public static class StatusCommand
 			if (m.UnflushedLoss > 0) { tombstones++; }
 		}
 		Console.WriteLine($"Mounts ({liveCount} live / {mounts.Mounts.Count} total):");
-		if (!mounts.TablePresent) {
-			Console.WriteLine("  ({prefix}mounts table not present — re-run mkfs to enable the registry)");
-		} else if (mounts.Mounts.Count == 0) {
-			Console.WriteLine("  (no mounts registered)");
-		} else {
-			Console.WriteLine($"  {"HOST",-16} {"PID",-7} {"MODE",-6} {"MOUNTPOINT",-20} {"UPTIME",-9} {"HB-AGE",-8} LIVE");
-			foreach (var m in mounts.Mounts) {
-				if (Folded(m)) { continue; }
-				var live = YesNo(m.Live);
-				// A gravestone (a row left by an exit with a loss) cannot be told apart by live/hb-age, so it is stated explicitly.
-				if (m.UnflushedLoss > 0) { live = "ENDED"; }
-				Console.WriteLine($"  {m.Host,-16} {m.Pid,-7} {m.Mode,-6} {m.Mountpoint,-20} {FormatDuration(m.UptimeSeconds),-9} {FormatDuration(m.HeartbeatAgeSeconds),-8} {live}");
-			}
-			if (folded > 0) {
-				Console.WriteLine($"  +{folded} old row(s) (heartbeat at least {PruneAdmin.MinMountsGraceSeconds / 60} minutes ago; left out of the list and the detail - --json has them all)");
-			}
-			PrintLossRows(mounts);
-			// **Say it in one line only when there is something to clean up** (v0.2.2). Only the cheap things are
-			// counted (the registry rows). Orphaned data needs data / inode matching, which is heavy, so status does
-			// not count it (the GUI calls status every 3 seconds).
-			if (notLive + tombstones > 0) {
-				Console.WriteLine();
-				Console.WriteLine($"  can be cleaned up: rows not alive {notLive} / tombstones {tombstones} -> check with `pgfsctl prune` (it also counts orphaned data)");
-			}
-		}
+		PrintMountRows(mounts, folded, notLive, tombstones);
 		PrintLayer3(mounts);
 		Console.WriteLine();
 		Console.WriteLine("Filesystem:");
@@ -107,15 +83,46 @@ public static class StatusCommand
 		Console.WriteLine($"  inodes        : {Count(fs.InodeCount)}");
 		Console.WriteLine($"  files         : {Count(fs.FileCount)}");
 		Console.WriteLine($"  chunks        : {Count(fs.ChunkCount)}");
-		Console.WriteLine($"  used          : {FormatBytes(fs.UsedBytes)} ({fs.UsedBytes} bytes)");
+		Console.WriteLine($"  used          : {StatusFormat.FormatBytes(fs.UsedBytes)} ({fs.UsedBytes} bytes)");
 		Console.WriteLine($"  cluster_size  : {fs.ClusterSize}");
-		Console.WriteLine($"  max_file_size : {FormatBytes(fs.MaxFileSize)} ({fs.MaxFileSize} bytes)");
-		Console.WriteLine($"  audit         : {OnOff(fs.AuditEnabled)}");
+		Console.WriteLine($"  max_file_size : {StatusFormat.FormatBytes(fs.MaxFileSize)} ({fs.MaxFileSize} bytes)");
+		Console.WriteLine($"  audit         : {StatusFormat.OnOff(fs.AuditEnabled)}");
 		var citus = fs.Citus switch {
 			true  => $"yes ({fs.CitusNodeCount} nodes: {string.Join(", ", fs.CitusNodes)})",
 			false => "no",
 		};
 		Console.WriteLine($"  citus         : {citus}");
+	}
+
+	/// <summary>The body of the mount list. With the table missing, or nothing registered, it prints only the one line that says so.</summary>
+	private static void PrintMountRows(MountsStatus mounts, int folded, int notLive, int tombstones) {
+		if (!mounts.TablePresent) {
+			Console.WriteLine("  ({prefix}mounts table not present — re-run mkfs to enable the registry)");
+			return;
+		}
+		if (mounts.Mounts.Count == 0) {
+			Console.WriteLine("  (no mounts registered)");
+			return;
+		}
+		Console.WriteLine($"  {"HOST",-16} {"PID",-7} {"MODE",-6} {"MOUNTPOINT",-20} {"UPTIME",-9} {"HB-AGE",-8} LIVE");
+		foreach (var m in mounts.Mounts) {
+			if (Folded(m)) { continue; }
+			var live = StatusFormat.YesNo(m.Live);
+			// A gravestone (a row left by an exit with a loss) cannot be told apart by live/hb-age, so it is stated explicitly.
+			if (m.UnflushedLoss > 0) { live = "ENDED"; }
+			Console.WriteLine($"  {m.Host,-16} {m.Pid,-7} {m.Mode,-6} {m.Mountpoint,-20} {StatusFormat.FormatDuration(m.UptimeSeconds),-9} {StatusFormat.FormatDuration(m.HeartbeatAgeSeconds),-8} {live}");
+		}
+		if (folded > 0) {
+			Console.WriteLine($"  +{folded} old row(s) (heartbeat at least {PruneAdmin.MinMountsGraceSeconds / 60} minutes ago; left out of the list and the detail - --json has them all)");
+		}
+		PrintLossRows(mounts);
+		// **Say it in one line only when there is something to clean up** (v0.2.2). Only the cheap things are
+		// counted (the registry rows). Orphaned data needs data / inode matching, which is heavy, so status does
+		// not count it (the GUI calls status every 3 seconds).
+		if (notLive + tombstones > 0) {
+			Console.WriteLine();
+			Console.WriteLine($"  can be cleaned up: rows not alive {notLive} / tombstones {tombstones} -> check with `pgfsctl prune` (it also counts orphaned data)");
+		}
 	}
 
 	/// <summary>
@@ -133,7 +140,7 @@ public static class StatusCommand
 			// The heartbeat has stopped = **every number below is as of that moment**.
 			// On a failure that cannot write to the database even the error state does not reach here, so the staleness is made to stand out in red.
 			var stale = "";
-			if (!m.Live) { stale = Red($" [stale: heartbeat {FormatDuration(m.HeartbeatAgeSeconds)} ago]"); }
+			if (!m.Live) { stale = Red($" [stale: heartbeat {StatusFormat.FormatDuration(m.HeartbeatAgeSeconds)} ago]"); }
 			Console.WriteLine($"  {m.Host} pid {m.Pid} ({m.Mode}){stale}:");
 			PrintCacheStats(m.StatsJson, m.HeartbeatAgeSeconds);
 			PrintEffectiveConfig(m.ConfigJson);
@@ -141,23 +148,23 @@ public static class StatusCommand
 	}
 
 	private static void PrintCacheStats(string statsJson, long hbAgeSeconds) {
-		var node = SafeParse(statsJson);
+		var node = StatusFormat.SafeParse(statsJson);
 		if (node is not JsonObject obj) {
 			Console.WriteLine("    (no stats snapshot)");
 			return;
 		}
 		var inode = obj["inode"];
 		if (inode != null) {
-			var h = NodeLong(inode["hits"]);
-			var mi = NodeLong(inode["misses"]);
-			Console.WriteLine($"    inode cache  : {NodeLong(inode["entries"])} entries / cap {NodeLong(inode["capacity"])} / hit {HitRatio(h, mi)} ({h} hit, {mi} miss, {NodeLong(inode["evictions"])} evict)");
+			var h = StatusFormat.NodeLong(inode["hits"]);
+			var mi = StatusFormat.NodeLong(inode["misses"]);
+			Console.WriteLine($"    inode cache  : {StatusFormat.NodeLong(inode["entries"])} entries / cap {StatusFormat.NodeLong(inode["capacity"])} / hit {StatusFormat.HitRatio(h, mi)} ({h} hit, {mi} miss, {StatusFormat.NodeLong(inode["evictions"])} evict)");
 			PrintNegativeStats(inode);
 		}
 		var content = obj["content"];
 		if (content != null) {
-			var h = NodeLong(content["hits"]);
-			var mi = NodeLong(content["misses"]);
-			Console.WriteLine($"    content cache: {NodeLong(content["entries"])} chunks / {FormatBytes(NodeLong(content["bytes"]))} / max {FormatBytes(NodeLong(content["maxBytes"]))} / hit {HitRatio(h, mi)} ({h} hit, {mi} miss, {NodeLong(content["evictions"])} evict)");
+			var h = StatusFormat.NodeLong(content["hits"]);
+			var mi = StatusFormat.NodeLong(content["misses"]);
+			Console.WriteLine($"    content cache: {StatusFormat.NodeLong(content["entries"])} chunks / {StatusFormat.FormatBytes(StatusFormat.NodeLong(content["bytes"]))} / max {StatusFormat.FormatBytes(StatusFormat.NodeLong(content["maxBytes"]))} / hit {StatusFormat.HitRatio(h, mi)} ({h} hit, {mi} miss, {StatusFormat.NodeLong(content["evictions"])} evict)");
 		}
 		PrintWriteBackStats(obj["writeBack"], hbAgeSeconds);
 		PrintMetadataWriteBackStats(obj["writeBackMetadata"]);
@@ -171,12 +178,12 @@ public static class StatusCommand
 			// `NodeLong` returns -1 for a missing value, so printing it as-is **looks like the value -1**.
 			// When it is missing, the item is not printed at all.
 			var inodes = "";
-			if (handles["inodes"] != null) { inodes = $" / {NodeLong(handles["inodes"])} inodes"; }
-			Console.WriteLine($"    handles      : {NodeLong(handles["open"])} open / peak {NodeLong(handles["peak"])}{inodes}");
+			if (handles["inodes"] != null) { inodes = $" / {StatusFormat.NodeLong(handles["inodes"])} inodes"; }
+			Console.WriteLine($"    handles      : {StatusFormat.NodeLong(handles["open"])} open / peak {StatusFormat.NodeLong(handles["peak"])}{inodes}");
 		}
 		var notify = obj["notify"];
 		if (notify != null) {
-			Console.WriteLine($"    notify       : listen={OnOff(NodeBool(notify["control_listen"]))} data={OnOff(NodeBool(notify["data_enabled"]))} connected={YesNo(NodeBool(notify["connected"]))}");
+			Console.WriteLine($"    notify       : listen={StatusFormat.OnOff(StatusFormat.NodeBool(notify["control_listen"]))} data={StatusFormat.OnOff(StatusFormat.NodeBool(notify["data_enabled"]))} connected={StatusFormat.YesNo(StatusFormat.NodeBool(notify["connected"]))}");
 		}
 	}
 
@@ -184,8 +191,8 @@ public static class StatusCommand
 	private static void PrintNegativeStats(JsonNode inode) {
 		var negHits = inode["negativeHits"];
 		if (negHits == null) { return; }
-		var entries = NodeLong(inode["negativeEntries"]);
-		var hits = NodeLong(negHits);
+		var entries = StatusFormat.NodeLong(inode["negativeEntries"]);
+		var hits = StatusFormat.NodeLong(negHits);
 		if (entries == 0 && hits == 0) { return; }
 		Console.WriteLine($"    negative     : {entries} entries / {hits} hit");
 	}
@@ -193,19 +200,19 @@ public static class StatusCommand
 	/// <summary>The dirty / flush statistics of write-back. An older snapshot does not have them, so they are nullable.</summary>
 	private static void PrintWriteBackStats(JsonNode? writeBack, long hbAgeSeconds) {
 		if (writeBack == null) { return; }
-		var enabled = NodeBool(writeBack["enabled"]);
-		var dirtyBytes = NodeLong(writeBack["dirtyBytes"]);
-		var maxBytes = NodeLong(writeBack["maxBytes"]);
-		var flushes = NodeLong(writeBack["flushes"]);
-		var failures = NodeLong(writeBack["flushFailures"]);
+		var enabled = StatusFormat.NodeBool(writeBack["enabled"]);
+		var dirtyBytes = StatusFormat.NodeLong(writeBack["dirtyBytes"]);
+		var maxBytes = StatusFormat.NodeLong(writeBack["maxBytes"]);
+		var flushes = StatusFormat.NodeLong(writeBack["flushes"]);
+		var failures = StatusFormat.NodeLong(writeBack["flushFailures"]);
 		// **The effective mode is printed alongside.** The first phase of the two-phase flip no longer accepts new
 		// dirty data although the setting is still on, and while a drain continues the flush still runs although
 		// the setting is off. Printing only `on` / `off` would be a lie in both cases.
 		// An older snapshot has no such key, so it is treated as nullable.
-		var mode = OnOff(enabled);
-		if (writeBack["intakeClosed"] is JsonNode ic && NodeBool(ic)) { mode = OnOff(enabled) + " (intake closed = effectively off)"; }
-		if (writeBack["drainPending"] is JsonNode dp && NodeBool(dp)) { mode = OnOff(enabled) + " (drain continuing = something is unflushed)"; }
-		Console.WriteLine($"    write-back   : {mode} / dirty {FormatBytes(dirtyBytes)} of {FormatBytes(maxBytes)} ({NodeLong(writeBack["dirtyChunks"])} chunks, {NodeLong(writeBack["dirtyFiles"])} files) / {flushes} flush, {failures} failed");
+		var mode = StatusFormat.OnOff(enabled);
+		if (writeBack["intakeClosed"] is JsonNode ic && StatusFormat.NodeBool(ic)) { mode = StatusFormat.OnOff(enabled) + " (intake closed = effectively off)"; }
+		if (writeBack["drainPending"] is JsonNode dp && StatusFormat.NodeBool(dp)) { mode = StatusFormat.OnOff(enabled) + " (drain continuing = something is unflushed)"; }
+		Console.WriteLine($"    write-back   : {mode} / dirty {StatusFormat.FormatBytes(dirtyBytes)} of {StatusFormat.FormatBytes(maxBytes)} ({StatusFormat.NodeLong(writeBack["dirtyChunks"])} chunks, {StatusFormat.NodeLong(writeBack["dirtyFiles"])} files) / {flushes} flush, {failures} failed");
 		PrintWriteBackErrorState(writeBack, hbAgeSeconds);
 	}
 
@@ -223,7 +230,7 @@ public static class StatusCommand
 		// **The freshness of this line is printed alongside.** The error state only arrives through the heartbeat,
 		// so if the heartbeat is old this red is old too (and conversely, on a failure that cannot write to the
 		// database the red never appears and everything looks green).
-		Console.WriteLine(Red($"    !! write-back ERROR STATE{since} [information from a heartbeat {FormatDuration(hbAgeSeconds)} ago]: blocking new writes / creates - {reason}"));
+		Console.WriteLine(Red($"    !! write-back ERROR STATE{since} [information from a heartbeat {StatusFormat.FormatDuration(hbAgeSeconds)} ago]: blocking new writes / creates - {reason}"));
 	}
 
 	/// <summary>Wraps it in ANSI red on a terminal (no escapes are mixed in when it is redirected).</summary>
@@ -239,80 +246,27 @@ public static class StatusCommand
 	/// </summary>
 	private static void PrintMetadataWriteBackStats(JsonNode? meta) {
 		if (meta == null) { return; }
-		var enabled = NodeBool(meta["enabled"]);
-		var pending = NodeLong(meta["pendingInodes"]);
-		var flushes = NodeLong(meta["flushes"]);
+		var enabled = StatusFormat.NodeBool(meta["enabled"]);
+		var pending = StatusFormat.NodeLong(meta["pendingInodes"]);
+		var flushes = StatusFormat.NodeLong(meta["flushes"]);
 		if (!enabled && pending == 0 && flushes == 0) { return; }
-		var failures = NodeLong(meta["flushFailures"]);
+		var failures = StatusFormat.NodeLong(meta["flushFailures"]);
 		// **The effective mode is printed alongside** (B-9). In the first phase of the two-phase flip no new
 		// pending entries are accepted although the setting is still on, so printing only `on` would be a lie.
 		// An older snapshot has no such key, so it is treated as nullable.
-		var mode = OnOff(enabled);
-		if (meta["intakeClosed"] is JsonNode ic && NodeBool(ic)) { mode = OnOff(enabled) + " (intake closed = effectively off)"; }
-		Console.WriteLine($"    write-back(m): {mode} / pending {pending} of {NodeLong(meta["maxInodes"])} inodes / {flushes} flush, {failures} failed / {NodeLong(meta["conflicts"])} conflict, {NodeLong(meta["cancels"])} cancel, {NodeLong(meta["discards"])} discard");
+		var mode = StatusFormat.OnOff(enabled);
+		if (meta["intakeClosed"] is JsonNode ic && StatusFormat.NodeBool(ic)) { mode = StatusFormat.OnOff(enabled) + " (intake closed = effectively off)"; }
+		Console.WriteLine($"    write-back(m): {mode} / pending {pending} of {StatusFormat.NodeLong(meta["maxInodes"])} inodes / {flushes} flush, {failures} failed / {StatusFormat.NodeLong(meta["conflicts"])} conflict, {StatusFormat.NodeLong(meta["cancels"])} cancel, {StatusFormat.NodeLong(meta["discards"])} discard");
 	}
 
 	private static void PrintEffectiveConfig(string configJson) {
-		if (SafeParse(configJson) is not JsonObject obj || obj.Count == 0) {
+		if (StatusFormat.SafeParse(configJson) is not JsonObject obj || obj.Count == 0) {
 			return;
 		}
 		Console.WriteLine("    config       :");
 		foreach (var kv in obj) {
-			Console.WriteLine($"      {kv.Key} = {ConfigVal(kv.Value)}");
+			Console.WriteLine($"      {kv.Key} = {StatusFormat.ConfigVal(kv.Value)}");
 		}
-	}
-
-	/// <summary>Turns a raw JSON string into a JsonNode. Empty or malformed gives null (= treated as "no snapshot yet").</summary>
-	private static JsonNode? SafeParse(string? raw) {
-		if (string.IsNullOrWhiteSpace(raw)) {
-			return null;
-		}
-		try {
-			return JsonNode.Parse(raw);
-		} catch {
-			return null;
-		}
-	}
-
-	private static long NodeLong(JsonNode? n) {
-		if (n is JsonValue v && v.TryGetValue<long>(out var l)) {
-			return l;
-		}
-		return -1;
-	}
-
-	private static bool NodeBool(JsonNode? n) {
-		return n is JsonValue v && v.TryGetValue<bool>(out var b) && b;
-	}
-
-	/// <summary>A string value is printed without quotes; a number or a bool is printed in JSON notation as-is.</summary>
-	private static string ConfigVal(JsonNode? v) {
-		if (v is JsonValue jv && jv.TryGetValue<string>(out var s)) {
-			return s;
-		}
-		return v?.ToJsonString() ?? "null";
-	}
-
-	private static string HitRatio(long hits, long misses) {
-		var total = hits + misses;
-		if (total <= 0) {
-			return "n/a";
-		}
-		return (100.0 * hits / total).ToString("0.0", System.Globalization.CultureInfo.InvariantCulture) + "%";
-	}
-
-	private static string OnOff(bool b) {
-		return b switch {
-			true  => "on",
-			false => "off",
-		};
-	}
-
-	private static string YesNo(bool b) {
-		return b switch {
-			true  => "yes",
-			false => "no",
-		};
 	}
 
 	private static Dictionary<string, object?> ToJson(MountsStatus mounts, FsStats fs) {
@@ -327,8 +281,8 @@ public static class StatusCommand
 				["uptime_seconds"] = m.UptimeSeconds,
 				["heartbeat_age_seconds"] = m.HeartbeatAgeSeconds,
 				["live"] = m.Live,
-				["stats"] = SafeParse(m.StatsJson),
-				["config"] = SafeParse(m.ConfigJson),
+				["stats"] = StatusFormat.SafeParse(m.StatsJson),
+				["config"] = StatusFormat.SafeParse(m.ConfigJson),
 			});
 		}
 		return new Dictionary<string, object?> {
@@ -362,38 +316,5 @@ public static class StatusCommand
 			return "?";
 		}
 		return n.ToString(System.Globalization.CultureInfo.InvariantCulture);
-	}
-
-	private static string FormatDuration(long seconds) {
-		if (seconds < 0) {
-			return "?";
-		}
-		if (seconds < 60) {
-			return $"{seconds}s";
-		}
-		if (seconds < 3600) {
-			return $"{seconds / 60}m{seconds % 60}s";
-		}
-		if (seconds < 86400) {
-			return $"{seconds / 3600}h{(seconds % 3600) / 60}m";
-		}
-		return $"{seconds / 86400}d{(seconds % 86400) / 3600}h";
-	}
-
-	private static string FormatBytes(long bytes) {
-		if (bytes < 0) {
-			return "?";
-		}
-		string[] units = { "B", "KiB", "MiB", "GiB", "TiB", "PiB" };
-		double v = bytes;
-		var u = 0;
-		while (v >= 1024 && u < units.Length - 1) {
-			v /= 1024;
-			u++;
-		}
-		if (u == 0) {
-			return $"{bytes} B";
-		}
-		return $"{v.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture)} {units[u]}";
 	}
 }

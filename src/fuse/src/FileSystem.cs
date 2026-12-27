@@ -244,6 +244,14 @@ public sealed class FileSystem : FuseFileSystemBase
 		// InodeCache with a DB round-trip per getattr, and maintaining it on write would intrude on every mutating op.
 		// Not worth it for cosmetics, so it stays 0. See docs/database.md (pgfs_inode note).
 		s.st_size = inode.Size;
+		// **The st_size of a symlink is the byte count of the target path** (POSIX). In the database st_size stays 0 for a
+		// symlink (it is not set at creation), so it is derived from link_target here. **The same conversion as the bytes
+		// ReadLink returns** (UTF-8) is used - if the two disagreed, a program that sizes its readlink buffer from st_size
+		// would truncate. Filling it in here instead of fixing the database gives the same value for links created up to
+		// v0.2.3 and for pending links that are not in the database yet.
+		if ((inode.Mode & 0xF000) == Mode.S_IFLNK && inode.LinkTarget != null) {
+			s.st_size = Encoding.UTF8.GetByteCount(inode.LinkTarget);
+		}
 		// st_blocks is "the number of blocks actually occupied" = the value du looks at. Deriving it from st_size
 		// would report a thousand times the real thing for a sparse file (which has no chunk rows for its holes),
 		// so it comes from {prefix}data.total_size (the actually occupied bytes). The details are in docs/design/database.md.

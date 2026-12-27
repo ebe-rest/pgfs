@@ -99,6 +99,7 @@ public sealed class PruneAdmin
 	private void ScanMounts(PruneReport report) {
 		var sql = $@"SELECT mount_id, host, pid, mountpoint,
 				EXTRACT(EPOCH FROM ((now() AT TIME ZONE 'UTC') - heartbeat_at))::bigint AS hb_age,
+				heartbeat_at::text AS hb_seen,
 				COALESCE((stats->>'unflushedLoss')::int, 0) AS loss
 			FROM {this.QualifiedTable("mounts")} ORDER BY host, mountpoint";
 		List<dynamic> rows;
@@ -116,6 +117,7 @@ public sealed class PruneAdmin
 				Pid = (long)row.pid,
 				Mountpoint = (string)row.mountpoint,
 				HeartbeatAgeSeconds = (long)row.hb_age,
+				HeartbeatSeen = (string)row.hb_seen,
 				UnflushedLoss = (int)row.loss,
 			};
 			// The liveness test **depends on the host** (see IsLive below).
@@ -214,8 +216,8 @@ public sealed class PruneAdmin
 			if (!string.Equals(mount.Host, host, System.StringComparison.OrdinalIgnoreCase)) { continue; }
 			deleted += Pg.Execute(
 				this.connectionString,
-				$"DELETE FROM {this.QualifiedTable("mounts")} WHERE mount_id = @id AND COALESCE((stats->>'unflushedLoss')::int, 0) = 0",
-				new { id = mount.MountId });
+				this.DeleteStaleMountSql(),
+				new { id = mount.MountId, seen = mount.HeartbeatSeen });
 		}
 		return deleted;
 	}
@@ -321,19 +323,54 @@ public sealed class PruneAdmin
 	}
 
 	/// <summary>
+	/// **The statement that deletes a registry row the scan judged "not alive"** (v0.2.4). **At the moment of deletion
+	/// it checks that the row is still the one the scan saw.**
+	/// <para>
+	/// There are two conditions: <c>heartbeat_at</c> still has the value the scan saw (= not one heartbeat since then),
+	/// and the row carries no loss (it is not a tombstone). A row whose heartbeat came back between the scan and the
+	/// deletion belongs to a live mount, so it is kept. Up to v0.2.3 the row was deleted by <c>mount_id</c> alone, so
+	/// such a row went too (the mount registers itself again on its next heartbeat, but until then <c>status</c> does
+	/// not see it, and **a <c>prune</c> in that window could decide "nobody is running" and delete the data side**).
+	/// </para>
+	/// <para>
+	/// <c>heartbeat_at</c> makes the round trip as a string. As a <c>DateTime</c> parameter Npgsql would send it as
+	/// <c>timestamptz</c> and it would shift by the session time zone (docs/design/database.md).
+	/// </para>
+	/// </summary>
+	private string DeleteStaleMountSql() {
+		return $"DELETE FROM {this.QualifiedTable("mounts")} WHERE mount_id = @id AND heartbeat_at = @seen::timestamp AND COALESCE((stats->>'unflushedLoss')::int, 0) = 0";
+	}
+
+	/// <summary>Whether some inode references that data right now (the recheck just before deleting orphan data).</summary>
+	private bool IsReferenced(long dataId) {
+		return Pg.Query<int>(
+			this.connectionString,
+			$"SELECT 1 FROM {this.QualifiedTable("inode")} WHERE data_id = @id LIMIT 1",
+			new { id = dataId }).Any();
+	}
+
+	/// <summary>
 	/// Performs the cleanup. **Pass the result of <see cref="Scan"/> unchanged** (= only delete what was shown).
 	/// <para>
 	/// **The data-deleting side is skipped whenever even one live mount exists** (<paramref name="force"/>
 	/// overrides this). `force` is meant to be used **after stopping every mount**.
 	/// </para>
+	/// <para>
+	/// **Just before deleting, it checks again that nothing has changed since the scan** (v0.2.4). A registry row whose
+	/// heartbeat moved after the scan, and data that an inode started to reference after the scan, are not deleted but
+	/// counted in <see cref="PruneResult.MountsKept"/> / <see cref="PruneResult.OrphanDataKept"/>.
+	/// </para>
 	/// </summary>
 	public PruneResult Apply(PruneReport report, bool force) {
 		var result = new PruneResult();
 		foreach (var mount in report.StaleMounts) {
-			result.MountsDeleted += Pg.Execute(
+			// **Check once more at the moment of deletion** (v0.2.4). A row whose heartbeat moved after the scan is alive, so it is not deleted.
+			var deleted = Pg.Execute(
 				this.connectionString,
-				$"DELETE FROM {this.QualifiedTable("mounts")} WHERE mount_id = @id",
-				new { id = mount.MountId });
+				this.DeleteStaleMountSql(),
+				new { id = mount.MountId, seen = mount.HeartbeatSeen });
+			result.MountsDeleted += deleted;
+			if (deleted == 0) { result.MountsKept++; }
 		}
 		// **When the registry cannot be read, nobody knows who is alive.** An empty `LiveMounts` means "cannot be
 		// seen", not "there are none", so **the data-deleting side is left alone even with `force`**. The typical
@@ -350,6 +387,15 @@ public sealed class PruneAdmin
 		// **The names of unknown origin (UnverifiedHidden) are left alone** (even with force). All that force lifts is
 		// the protection of live mounts.
 		foreach (var dataId in report.OrphanDataIds) {
+			// **Check once more just before deleting** (v0.2.4). Data that an inode started to reference after the scan is no longer an orphan.
+			// This comes before the chunks are deleted - deleting them first would leave a file that has a name but no content.
+			// The recheck and the deletion are separate statements, so the window only shrinks from "scan to deletion" to
+			// "the round trips for this one entry"; it does not disappear.
+			if (this.IsReferenced(dataId)) {
+				result.OrphanDataKept++;
+				Logger.Information("prune: data ", dataId, " was referenced after the scan, so it is not deleted");
+				continue;
+			}
 			// Removed range by range (so that a statement does not pass the command timeout on a large orphan; v0.2.3).
 			using (var conn = Pg.OpenConnection(this.connectionString)) {
 				ChunkDelete.DeleteAfter(conn, null, this.QualifiedTable("data_chunk"), dataId, -1);
@@ -396,6 +442,9 @@ public sealed class PruneMount
 	public long Pid { get; set; }
 	public string Mountpoint { get; set; } = "";
 	public long HeartbeatAgeSeconds { get; set; }
+
+	/// <summary>The value of <c>heartbeat_at</c> the scan saw (a string). Used at deletion to check that it has not moved since.</summary>
+	public string HeartbeatSeen { get; set; } = "";
 	public int UnflushedLoss { get; set; }
 }
 
@@ -416,6 +465,12 @@ public sealed class PruneResult
 {
 	public int MountsDeleted { get; set; }
 	public int OrphanDataDeleted { get; set; }
+
+	/// <summary>The number of registry rows that were stale in the scan but were **kept because the heartbeat had moved before the deletion** (v0.2.4).</summary>
+	public int MountsKept { get; set; }
+
+	/// <summary>The number of data rows that were orphans in the scan but were **kept because an inode referenced them before the deletion** (v0.2.4).</summary>
+	public int OrphanDataKept { get; set; }
 
 	/// <summary>A live mount existed, so **the data-deleting side was skipped**.</summary>
 	public bool SkippedBecauseLive { get; set; }
