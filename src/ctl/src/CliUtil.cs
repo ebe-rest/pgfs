@@ -29,6 +29,15 @@ public static class CliUtil
 	}
 
 	/// <summary>
+	/// Whether the argument looks like a connection string (the URL form <c>postgresql://…</c> or the key-value form
+	/// <c>Host=…;Password=…</c>). One that does is kept out of the error message. A path to a settings file hardly ever
+	/// contains <c>://</c>, <c>=</c> or <c>@</c>, so the net is cast wide.
+	/// </summary>
+	private static bool LooksLikeConnection(string arg) {
+		return arg.Contains("://") || arg.Contains('=') || arg.Contains('@');
+	}
+
+	/// <summary>
 	/// Resolves the connection options (`-c`/`-s`/`-x`/`-f` and so on) with the same
 	/// <see cref="ConfigLoader"/> (store=null) that mount.pgfs uses, and extracts whether `--json` was given.
 	/// The Loader's warnings go to stderr.
@@ -48,8 +57,13 @@ public static class CliUtil
 				json = true;
 				continue;
 			}
-			// Up to v0.2.2 the first leftover positional was taken as the settings file (ConfigLoader's fstab
-			// compatibility). Now it points to -f.
+			// Up to v0.2.2 the first leftover positional was taken as the settings file, or as the connection string
+			// when it began with `postgresql://` (ConfigLoader's fstab compatibility). Now it points to -f / -c.
+			// **An argument that looks like a connection string is not echoed in the error message** (it may hold a
+			// password, and the message ends up in the log of a cron job).
+			if (!o.StartsWith('-') && LooksLikeConnection(o)) {
+				throw new CliUsageException("extra argument (it looks like a connection string, so its value is not shown). Pass the connection string with -c <connection>.");
+			}
 			if (!o.StartsWith('-')) {
 				throw new CliUsageException($"extra argument '{o}'. Pass the settings file with -f <toml>.");
 			}

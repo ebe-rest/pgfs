@@ -39,13 +39,20 @@ The list of changes is in [CHANGELOG.md](../CHANGELOG.md). This entry only keeps
   what it does not know and carry on", has not changed.
 - **`pgfsctl` exits 1 when it cannot reach the database.** The mounts table was added later, so an existing filesystem without it
   was read with a warning, but every exception was read that way and a failed connection got the same treatment. Now only
-  "no such table" and "no such schema" are.
+  "no such table" and "no such schema" are. `config set` of a field applied by notification alone dropped the result of the
+  notification, so it reported success without having sent anything; it now fails when the notification cannot be sent.
+- **A leftover argument that looks like a connection string is not echoed** ([CliUtil.cs](../src/ctl/src/CliUtil.cs)). Up to v0.2.2 a first
+  argument beginning with `postgresql://` was the connection string, so the same command line, once rejected, would have
+  printed the password in the error message. What contains `://`, `=` or `@` is kept out of the message; a file name is
+  still shown.
 - **LISTEN is re-established until stopped** ([NotifyChannel.cs](../src/core/src/Api/NotifyChannel.cs)). The old connection is dropped before the new
   one is opened, so when opening failed the next round started with "no connection" and left the loop there. No connection is
   now taken as "it has to be re-established".
 - **Chunks are removed in ranges of 32** ([ChunkDelete.cs](../src/core/src/Api/ChunkDelete.cs)). Removing everything in one statement takes time in proportion to
   the size of the file, passes the command timeout and is cancelled. It is still one transaction, so a failure half way rolls
-  everything back. The time as a whole still grows with the size of the file.
+  everything back. The time as a whole still grows with the size of the file. A range in which nothing was removed is a
+  hole, and the next statement jumps to the next chunk that exists; otherwise the number of statements follows the position
+  of the last chunk (257 for a single chunk at 8 GiB), not the number of chunks.
 - **`prune` does not decide by the name alone that something is a leftover of libfuse.** Users' files had names of the same
   format, and it was confirmed that they really were deleted. What was decided and what remains is in
   [namespace-policy.md, the change in v0.2.3](design/namespace-policy.md).

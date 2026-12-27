@@ -738,8 +738,12 @@ test_timestamp_utc_roundtrip() {
 	fi
 	# The explicit-setting (utimensat) path. The DateTime C# hands to the database must be UTC naive as well
 	# (handing it over with Kind=Utc makes Npgsql send it as timestamptz and PG cast it with the session TZ).
-	local want=$(date -d '2026-01-02 03:04:05' +%s)
-	touch -d '2026-01-02 03:04:05' "$f" || { fail "touch -d"; return; }
+	# The time is given in epoch seconds (= 2026-01-01 18:04:05 UTC). Given as a date string, which time zone the
+	# string is read in can differ between the implementations of touch and date (the `touch -d` of the Rust coreutils
+	# 0.10.0 reads it as UTC and its `date -d` as local, and they were 9 hours apart even without pgfs in between).
+	# This keeps that from being mistaken for a shift in pgfs.
+	local want=1767290645
+	touch -d "@$want" "$f" || { fail "touch -d"; return; }
 	i=0
 	while [ $i -lt 20 ]; do
 		echo pad > "$TEST_ROOT/t82_pad2_$i.txt"

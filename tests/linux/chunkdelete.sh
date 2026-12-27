@@ -38,6 +38,8 @@ TEST_ROOT="$MOUNT_ROOT/chunkdel"
 CMD_TIMEOUT=5
 ROW_SLEEP=0.1
 FILE_MIB=64
+# The position (MiB) of the end of the file with a hole. 1 MiB written at the 8 GiB position = a single chunk, number 8192.
+SPARSE_SEEK_MIB=8192
 
 if [ -t 1 ]; then
 	RED=$'\033[0;31m'; GREEN=$'\033[0;32m'; YELLOW=$'\033[0;33m'; NC=$'\033[0m'
@@ -65,6 +67,9 @@ sql() { "$PSQL_BIN" -h "$(pg_field Host)" -p "$(pg_field Port)" -U "$(pg_field U
 
 CHUNK_TABLE="\"$SCHEMA\".\"${PREFIX}data_chunk\""
 TRIGGER_FN="\"$SCHEMA\".pgfs_chunkdel_slow_delete"
+# The table that counts the DELETE statements, and the per-statement trigger (for the test of a file with a hole).
+STMT_TABLE="\"$SCHEMA\".pgfs_chunkdel_stmt"
+STMT_FN="\"$SCHEMA\".pgfs_chunkdel_count_stmt"
 
 TMP_DIR="$(mktemp -d)"
 TOML="$TMP_DIR/pgfs.toml"
@@ -87,6 +92,9 @@ unmount_clean() {
 remove_trigger() {
 	sql "DROP TRIGGER IF EXISTS pgfs_chunkdel_slow_delete ON $CHUNK_TABLE" >/dev/null 2>&1
 	sql "DROP FUNCTION IF EXISTS $TRIGGER_FN()" >/dev/null 2>&1
+	sql "DROP TRIGGER IF EXISTS pgfs_chunkdel_count_stmt ON $CHUNK_TABLE" >/dev/null 2>&1
+	sql "DROP FUNCTION IF EXISTS $STMT_FN()" >/dev/null 2>&1
+	sql "DROP TABLE IF EXISTS $STMT_TABLE" >/dev/null 2>&1
 }
 
 cleanup() {
@@ -157,6 +165,27 @@ test_truncate_shrink_large_file() {
 	pass
 }
 
+test_unlink_sparse_file_skips_holes() {
+	# ★ **Unlinking a file with holes does not take a number of DELETEs that follows the position of its last chunk**
+	#   (v0.2.3). The first implementation that split the removal into ranges sent a DELETE for every range of 32 from 0
+	#   to the end, so a file with a single chunk at the 8 GiB position took 257 statements (more than 30,000 at 1 TiB).
+	#   Now an empty range makes it jump to the next chunk that exists.
+	local f="$TEST_ROOT/sparse.bin"
+	if ! dd if=/dev/urandom of="$f" bs=1M count=1 seek="$SPARSE_SEEK_MIB" conv=fsync status=none 2>"$TMP_DIR/dd.err"; then
+		fail "could not write the file with a hole: $(cat "$TMP_DIR/dd.err")"; return
+	fi
+	local n
+	n=$(chunks_of "$f")
+	if [ "$n" != "1" ]; then skip "the hole was materialized as chunks ($n rows); the premise of this test does not hold"; rm -f "$f"; return; fi
+	sql "TRUNCATE $STMT_TABLE" >/dev/null
+	if ! rm "$f" 2>"$TMP_DIR/rm.err"; then fail "rm failed: $(cat "$TMP_DIR/rm.err")"; return; fi
+	local stmts
+	stmts=$(sql "SELECT count(1) FROM $STMT_TABLE")
+	if [ "$stmts" -lt 1 ]; then fail "no DELETE was counted at all (the counting is broken)"; return; fi
+	if [ "$stmts" -gt 8 ]; then fail "removing a file of one chunk took $stmts DELETEs (expected 8 or fewer)"; return; fi
+	pass
+}
+
 run() {
 	local name="$1"
 	if [ -n "$FILTER" ] && [[ "$name" != *"$FILTER"* ]]; then
@@ -195,6 +224,12 @@ if ! sql "CREATE FUNCTION $TRIGGER_FN() RETURNS trigger LANGUAGE plpgsql AS \$\$
 	echo "${RED}cannot put a trigger on data_chunk${NC} ($CHUNK_TABLE)" >&2
 	exit 2
 fi
+if ! sql "CREATE TABLE $STMT_TABLE (at timestamptz NOT NULL DEFAULT now())" >/dev/null \
+	|| ! sql "CREATE FUNCTION $STMT_FN() RETURNS trigger LANGUAGE plpgsql AS \$\$BEGIN INSERT INTO $STMT_TABLE DEFAULT VALUES; RETURN NULL; END\$\$" >/dev/null \
+	|| ! sql "CREATE TRIGGER pgfs_chunkdel_count_stmt BEFORE DELETE ON $CHUNK_TABLE FOR EACH STATEMENT EXECUTE FUNCTION $STMT_FN()" >/dev/null; then
+	echo "${RED}Cannot attach the per-statement trigger to data_chunk${NC} ($CHUNK_TABLE)" >&2
+	exit 2
+fi
 
 mkdir -p "$MOUNT_ROOT"
 if ! "$BIN/mount.pgfs" --setting-file "$TOML" >/dev/null 2>&1; then
@@ -211,6 +246,7 @@ echo ""
 run test_unlink_large_file
 run test_truncate_to_zero_large_file
 run test_truncate_shrink_large_file
+run test_unlink_sparse_file_skips_holes
 
 echo ""
 echo "==========================================="

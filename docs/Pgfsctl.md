@@ -52,7 +52,9 @@ Anything else (an unknown option, a mount option such as `--mount-point`, an ext
 nothing**. Up to v0.2.2 it was swallowed with just a warning and the exit code was 0, so a typo looked like the
 "success" of an operation that was not the one meant (`config set audit.enabled true --bogus` rewrote the value).
 The first extra argument used to be taken as the settings file (`pgfsctl status /etc/pgfs.toml`), so **pass the
-settings file with `-f`**.
+settings file with `-f`**. When it began with `postgresql://` or `postgres://` it was taken as the connection string, so
+**pass the connection string with `-c`**. A leftover argument that looks like a connection string (one that contains
+`://`, `=` or `@`) is not echoed in the error message, so that a password does not end up in a log.
 
 ---
 
@@ -357,7 +359,7 @@ reviewed (before, they could only be removed with SQL, and could not be cleared 
   can be removed this way.
 - It cannot be given together with `--check` / `--force` (exit 2).
 
-> **Note**: **`pgfsctl` up to v0.2.2 silently ignores unknown options** (exit 2 from v0.2.3 on). Given `--forget-tombstone ... --apply`, a `pgfsctl` of
+> **Note**: **`pgfsctl` up to v0.2.2 swallows unknown options with just a warning and runs** (exit 2 from v0.2.3 on). Given `--forget-tombstone ... --apply`, a `pgfsctl` of
 > v0.2.1 or earlier **removes no gravestone and runs the ordinary `prune --apply`** (it removes old rows and, when
 > nothing is live, orphan data / `.fuse_hidden*`). Where an old version is in the mix, check the version before using it.
 
@@ -385,6 +387,7 @@ pgfsctl prune --forget-tombstone <mount_id> --apply  # remove a gravestone that 
 For the 0 / 1 of `prune --check`, see [the `prune` section](#prune---cleaning-up-what-an-abnormal-exit-left-behind).
 
 **When the database cannot be reached, every subcommand exits 1** (v0.2.3 onwards). Up to v0.2.2 `status` read it as "the
-mounts table does not exist yet" and `config list` / `config get` as "the defaults", and they exited 0, so monitoring
+mounts table does not exist yet" and `config list` / `config get` as "the defaults", and they exited 0, and `config set`
+of a field applied by notification alone said "set fired" and exited 0 as well, so monitoring
 could not use the exit code of `status` to tell whether it was alive. An FS that merely lacks the table or the schema (one
 made before mounts was added, for example) still exits 0, and `status --json` returns `table_present: false`.

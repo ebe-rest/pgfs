@@ -14,8 +14,10 @@ using Npgsql;
 /// statement levels off at <see cref="Batch"/> chunks' worth.
 /// </para>
 /// <para>
-/// It runs inside the caller's transaction, so a failure half way rolls everything back (a half-removed file is never
-/// seen). The time of the whole transaction still grows with the size of the file (and the locks are held that long).
+/// Unlink and truncate run it inside the caller's transaction, so a failure half way rolls everything back (a
+/// half-removed file is never seen). The time of the whole transaction still grows with the size of the file (and the
+/// locks are held that long). Only the orphan-data cleanup of <c>pgfsctl prune</c> calls it without a transaction (if it
+/// stops half way the data is still an orphan, and running it again removes it).
 /// </para>
 /// </summary>
 internal static class ChunkDelete
@@ -38,14 +40,28 @@ internal static class ChunkDelete
 		if (max == null) {
 			return lengths;
 		}
-		for (var lo = Math.Max(after + 1, 0); lo <= max.Value; lo += Batch) {
-			lengths.AddRange(conn.Query<long>(
+		var lo = Math.Max(after + 1, 0);
+		while (lo <= max.Value) {
+			var deleted = conn.Query<long>(
 				$@"DELETE FROM {qualifiedTable}
 				   WHERE data_id = @data_id AND chunk_index >= @lo AND chunk_index < @hi
 				   RETURNING length(payload)::bigint",
 				new { data_id = dataId, lo, hi = lo + Batch },
 				tx
-			));
+			).AsList();
+			lengths.AddRange(deleted);
+			lo += Batch;
+			if (deleted.Count > 0) { continue; }
+			// Nothing was removed = this range is a hole. Jump to the next chunk that exists. Without the jump the
+			// number of statements follows the position of the last chunk, not the number of chunks that exist, and
+			// a file with a single chunk at the 1 TiB position takes more than 30,000 DELETEs.
+			var next = conn.ExecuteScalar<long?>(
+				$"SELECT min(chunk_index)::bigint FROM {qualifiedTable} WHERE data_id = @data_id AND chunk_index >= @lo",
+				new { data_id = dataId, lo },
+				tx
+			);
+			if (next == null) { break; }
+			lo = next.Value;
 		}
 		return lengths;
 	}

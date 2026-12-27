@@ -258,6 +258,39 @@ test_ctl_exit1_when_db_unreachable() {
 	pass
 }
 
+test_ctl_does_not_echo_connection_argument() {
+	# ★ **A leftover argument that looks like a connection string is not echoed in the error message** (v0.2.3).
+	#   Up to v0.2.2 `pgfsctl status postgresql://…` worked, taking the argument as the connection string. The first
+	#   implementation that rejected it printed `extra argument '<URL>'` with the value as it was, so a password could
+	#   end up in the log of a cron job.
+	local out rc arg secret="CTLSECRETpw"
+	for arg in "postgresql://u:$secret@127.0.0.1:1/x" "Host=127.0.0.1;Port=1;Username=u;Password=$secret;Database=x"; do
+		out=$("$BIN/pgfsctl" status "$arg" 2>&1); rc=$?
+		if [ "$rc" != "2" ]; then fail "a connection string as a leftover argument exited $rc (expected 2)"; return; fi
+		if echo "$out" | grep -q "$secret"; then fail "the password shows in the error message"; return; fi
+		if ! echo "$out" | grep -q -- "-c"; then fail "the error message does not point to -c: $out"; return; fi
+	done
+	# The name of a settings file is still shown (so that it is clear what to fix).
+	out=$("$BIN/pgfsctl" status "ctl-no-such.toml" 2>&1); rc=$?
+	if [ "$rc" != "2" ]; then fail "a leftover argument (a file name) exited $rc (expected 2)"; return; fi
+	if ! echo "$out" | grep -q "ctl-no-such.toml"; then fail "the file name of the leftover argument is not in the error message: $out"; return; fi
+	pass
+}
+
+test_config_set_live_exit1_when_db_unreachable() {
+	# ★ **When the database cannot be reached, `config set` of a field applied by notification alone exits 1 as well**
+	#   (v0.2.3). For a field that is not saved to the database (logging.level and the like) the result of a
+	#   notification that could not be sent was dropped, and it said "set fired" and exited 0.
+	local bad="Host=127.0.0.1;Port=1;Database=x;Username=x;Timeout=2" out rc
+	out=$("$BIN/pgfsctl" config set logging.level info -c "$bad" 2>&1); rc=$?
+	if [ "$rc" != "1" ]; then fail "config set logging.level (unreachable destination) exited $rc (expected 1)"; return; fi
+	if echo "$out" | grep -q "set fired"; then fail "it says set fired although nothing was sent: $out"; return; fi
+	# It still succeeds when the database can be reached.
+	"$BIN/pgfsctl" config set logging.level info -c "$CONN" -s "$SCHEMA" >/dev/null 2>&1; rc=$?
+	if [ "$rc" != "0" ]; then fail "config set logging.level (reachable destination) exited $rc (expected 0)"; return; fi
+	pass
+}
+
 test_status_folds_old_rows() {
 	# ★ **status folds rows whose heartbeat is at least 10 minutes old (except tombstones) out of the list and
 	#   Layer 3** (v0.2.2). Tombstones are shown. When there is something to clean up, a one-line summary
@@ -908,6 +941,8 @@ run test_prune_treats_same_host_dead_row_as_stale
 run test_prune_check_exit_code
 run test_prune_rejects_unknown_options
 run test_ctl_exit1_when_db_unreachable
+run test_ctl_does_not_echo_connection_argument
+run test_config_set_live_exit1_when_db_unreachable
 run test_status_folds_old_rows
 run test_forget_tombstone_by_id
 run test_forget_tombstone_refuses_non_tombstone

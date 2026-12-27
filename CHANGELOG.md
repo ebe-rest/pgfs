@@ -27,11 +27,14 @@ authoritative for how things came about).
   - Unknown options (`status --aply`, `prune --bogus x` and so on).
   - Mount options (`--mount-point`, `--write-back` and so on). Up to v0.2.2 they were ignored **without even a warning**.
   - Extra arguments. Up to v0.2.2 the first one was taken as the settings file (`pgfsctl status /etc/pgfs.toml` worked).
-    **Change it to `-f /etc/pgfs.toml`**.
+    **Change it to `-f /etc/pgfs.toml`**. When the first one began with `postgresql://` or `postgres://` it was taken as
+    the connection string. **Change that one to `-c <connection string>`** (given to `-f`, it is looked up as a file).
+    A leftover argument that looks like a connection string is not echoed in the error message (so that a password does
+    not end up in a log).
 - **The exit codes of `pgfsctl` are now uniformly "2 = wrong usage / 1 = a failure at run time"**. Up to v0.2.2 the
-  argument errors of `config` / `status` / the choice of subcommand (no subcommand, an unknown one, `config` without a
-  verb, with an unknown verb or with missing arguments) exited 1. An unknown key, a refused `config set` and a failed
-  connection still exit 1.
+  argument errors of `config` and of the choice of subcommand (no subcommand, an unknown one, `config` without a verb,
+  with an unknown verb or with missing arguments) exited 1. An unknown key and a refused `config set` still exit 1.
+  When the database cannot be reached the exit code is 1, and for some commands it was 0 up to v0.2.2 (see "Fixed" below).
 - **Building requires the .NET 10 SDK 10.0.4xx (10.0.405 or later)**, pinned by `global.json`. The released binaries bundle
   the runtime, so nothing changes for those who only run them.
 - **`pgfsctl prune` no longer deletes files named `.fuse_hidden` plus 16 hex digits** (not even with `--force`). The name alone
@@ -65,6 +68,8 @@ authoritative for how things came about).
 - **`pgfsctl status` / `config list` / `config get` exited 0 even when they could not reach the database.** They now
   exit 1. `status` read a failed connection as "the mounts table does not exist yet" and `config` as "the defaults". An
   FS that merely lacks the table or the schema still exits 0.
+  **`config set` of a field that is applied by notification alone, without being saved to the database (`logging.level`
+  and the like), also said "set fired" and exited 0 although the notification could not be sent.** It now exits 1.
 - **`pgfsctl` ignored unknown options and carried out something other than what was meant, as a success.** For example,
   `pgfsctl config set audit.enabled true --bogus` **rewrote the value** and exited 0 up to v0.2.2, and
   `prune --forget-tombstone X --apply` given to a `pgfsctl` of v0.2.1 or before ran the ordinary `prune --apply`

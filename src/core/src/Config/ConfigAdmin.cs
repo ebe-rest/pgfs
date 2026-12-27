@@ -94,10 +94,15 @@ public sealed class ConfigAdmin
 			this.store.SaveRaw(field, normalized);
 			persisted = true;
 		}
-		var liveFired = false;
-		if (field.Reload == ReloadPolicy.Live) {
-			this.FireSet(fullKey, normalized);
-			liveFired = true;
+		// A notification that could not be sent is not a success. The return value used to be dropped, so a field
+		// that is not saved to the database (File + Live) said "set fired" and exited 0 even when the database could
+		// not be reached.
+		var liveFired = field.Reload == ReloadPolicy.Live && this.FireSet(fullKey, normalized);
+		if (field.Reload == ReloadPolicy.Live && !liveFired && persisted) {
+			return Fail($"'{fullKey}' was persisted to pgfs_settings, but the notification to the running mounts could not be sent; it applies on next mount");
+		}
+		if (field.Reload == ReloadPolicy.Live && !liveFired) {
+			return Fail($"'{fullKey}' was not changed: the notification to the running mounts could not be sent (is the database reachable?)");
 		}
 		return new SetResult {
 			Ok = true,
@@ -121,9 +126,10 @@ public sealed class ConfigAdmin
 	// Internals
 	// ------------------------------------------------------------------
 
-	private void FireSet(string fullKey, string normalized) {
+	/// <summary>Sends the control message <c>set</c>. **Returns whether it was sent** (false = it was not).</summary>
+	private bool FireSet(string fullKey, string normalized) {
 		using var ch = new NotifyChannel(this.connectionString, this.schemaName, this.tablePrefix);
-		ch.Publish(new NotifyMessage { Control = "set", Key = fullKey, Value = normalized });
+		return ch.Publish(new NotifyMessage { Control = "set", Key = fullKey, Value = normalized });
 	}
 
 	private static ConfigItem BuildItem(Field field, ConfigLoader? loader, IReadOnlyDictionary<string, string> dbRaw) {
