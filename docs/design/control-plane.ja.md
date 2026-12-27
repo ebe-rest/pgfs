@@ -111,6 +111,7 @@
 - 実装: Api ctor で `notifyChannel` を常に生成・Start。データ変更を送る `Notify(...)` は新フラグ `this.dataNotifyEnabled = config.Database.NotifyEnabled` で早期 return (単一クライアントが無駄に pg_notify を撃たないため)。`PublishControl` / `OnRemoteChange` の制御分岐は常に有効。
 - コスト: mount あたり常時 idle LISTEN 接続 1 本 (statfs TTL キャッシュ / heartbeat と同じ「DB 常駐」割り切り)。
 - 制御チャネルとデータ通知は同一 NOTIFY channel (`{schema}_{prefix}notify`) を共有し続ける (NotifyMessage の `c` で判別、既存どおり)。
+  - **チャンネル名は大文字・小文字を区別して扱う** (v0.2.4〜)。送り手は `pg_notify` に名前を文字列で渡すので大文字が残る。受け手は `LISTEN "名前"` と**必ず引用**して同じ名前で待つ。v0.2.3 までは引用せずに `LISTEN` していたので、スキーマ名か prefix に大文字があると PostgreSQL が小文字に畳み、通知が 1 通も届かなかった。v0.2.3 までのマウントは今も小文字の名前で待つので、大文字の名前の FS では受け取れない (全部のマウントを v0.2.4 にする)。回帰テストは [tests/linux/notifycase.sh](../../tests/linux/notifycase.sh)。
 
 **決定 P3-1 — exe 構成 = 単一 `pgfsctl`**: `config` / `status` を **1 個の `pgfsctl`** (Core-only 参照・FUSE/Dokan 不要) にサブコマンドとして載せる。
 - 両 OS で動く (FUSE/Dokan 非依存)。Phase 5 GUI は 1 バイナリに `--json` で shell-out。

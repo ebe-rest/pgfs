@@ -351,12 +351,14 @@ Every `?` operator other than `?:` is **permitted**:
 | 1. The body of an if is a single statement | △ (possible if a Roslyn analyzer is written) |
 | 2. The kind of that single statement | △ (the same) |
 | 3. Preferring the negation | ✗ (a human judgement at review time) |
-| 4. No `else` | △ (possible with an analyzer) |
+| 4. No `else` | △ (not reported by the build; watched with a check script that counts tokens) |
 | 5. Using a `switch` | △ (detecting an else-if chain is possible) |
-| 6. No ternary | △ (**a tool can be stopped from writing them**; detecting one that has been written is not possible) |
+| 6. No ternary | △ (`.editorconfig` only **stops a tool from writing them**; the ones written by hand are watched with the same check script) |
 
-**Not one of those 6 is enforced mechanically.** That was confirmed by measurement on 2026-09-21.
+**Not one of those 6 is enforced mechanically in the build.** That was confirmed by measurement on 2026-09-21.
 **They are secured in review.**
+For 4 and 6, though, `.editorconfig` cannot reject what is written by hand, so they are watched with a check script that
+counts tokens (it is not part of the build).
 (**Outside the conditional rules, the mandatory braces do take effect in the build** - see the note below.)
 If it ever becomes necessary, a small project along the lines of `Pgfs.Analyzers` could be added to enforce them
 with a Roslyn analyzer.

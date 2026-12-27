@@ -28,6 +28,41 @@ its own is gathered here (where a feature document exists, that one is authorita
 
 ---
 
+## v0.2.4 - things that passed without a word, and writing-style cleanups (complete)
+
+The list of changes is in [CHANGELOG.md](../CHANGELOG.md). This entry only keeps why they were fixed the way they were.
+
+- **What to do about a settings file that cannot be found is decided by each command.** `ConfigLoader` only holds what was given
+  explicitly and not found ([ConfigLoader.cs](../src/core/src/Config/ConfigLoader.cs)). pgfsctl stops before it touches the database, because an administrative
+  command hitting another filesystem is the most dangerous outcome. mount and assign warn and carry on, because stopping would
+  change how an fstab mount behaves at boot; whether they should stop is still open. mkfs does nothing, because for it `-f` can
+  be a file it is about to write.
+- **A connection option of pgfsctl does not take a value that begins with `-`** ([CliUtil.cs](../src/ctl/src/CliUtil.cs)). `prune --apply -f --json` took
+  `--json` as the name of the settings file and ran `--apply` against the default connection target. A forgotten value is
+  stopped before the file is looked for.
+- **Writing to a symlink from Windows is refused at the 5 entry points that change the body** ([FileSystem.cs](../src/dokan/src/FileSystem.cs)). Opening is not refused,
+  since a link is opened to read its attributes, delete it or rename it. Following the link and writing to its target was not
+  an option, because Windows has no entry point for symlinks (a known limitation). A body that a link got with v0.2.3 or before
+  stays until the link is made again on Linux, and `pgfsctl prune` does not count it.
+- **The size of a symlink is derived when the attributes are returned, not stored.** The database keeps 0, so links made before
+  need no migration and a pending link gets the same value. It comes from the same conversion as `readlink`, so the two
+  cannot disagree ([database.md](design/database.md)).
+- **The receiver quotes the channel name; the sender did not change.** `pg_notify` takes the name as a string and keeps the
+  upper-case letters, so quoting `LISTEN` is enough to make them match. The price is that a mount up to v0.2.3 still does not
+  receive on an FS with upper-case names ([control-plane.md](design/control-plane.md)).
+- **`prune` looks again right before removing.** Between the scan and the removal a heartbeat can come back and data can be
+  referenced again. Looking at the data and removing it are separate statements, so the gap shrinks to one round trip but does
+  not close, and `--force` is still for use after stopping every mount ([Pgfsctl.md](Pgfsctl.md)).
+- **mkfs checks for existence with the name after folding to lower case.** Unquoted names are folded by PostgreSQL, so an FS made
+  with upper-case names already has lower-case ones. The way of creating was left alone and only the check was brought in line
+  with it ([Mkfs.md](Mkfs.md)).
+- **Four writing-style cleanups changed neither the output nor the behaviour.** The `#if WINDOWS` of `ServiceResolver` became an
+  interface in Core with the native calls in the mechanism layers; branching at run time inside Core would have been a smaller
+  change but would have left OS-specific P/Invoke there. The formatting of status, duplicated in pgfsctl and the GUI, was
+  gathered in `StatusFormat`, `PathParser` was brought in line with the conventions, and `else` and the ternaries in `src`
+  went down to 0. The pure functions were given the same input before and after and compared (4 million random cases for
+  `PathParser`, 800 thousand for the status formatting, 0 mismatches).
+
 ## v0.2.3 - mix-ups of the administrative command, and fixes for things that stopped or disappeared (complete)
 
 The list of changes is in [CHANGELOG.md](../CHANGELOG.md). This entry only keeps why they were fixed the way they were.

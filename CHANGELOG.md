@@ -19,6 +19,45 @@ authoritative for how things came about).
 
 ## [Unreleased] v0.2.4
 
+### ⚠ Changes that require a migration
+
+- **`pgfsctl` stops with exit 2 when the settings file given with `-f` / `--setting-file` cannot be found** (nothing is
+  done). Up to v0.2.3 it carried on without a word as if there were no settings file and went to the default connection
+  target (localhost). A script with a mistyped path has so far ended in a failed connection (exit 1) or in an operation on
+  another FS on the same host.
+- **The connection options of `pgfsctl` do not take a value that begins with `-`** (exit 2). When the value was forgotten, as
+  in `pgfsctl prune --apply -f --json`, the next option was read as the value up to v0.2.3.
+
+### Fixed
+
+- **`mount.pgfs` / `assign.pgfs` warn when a settings file that was given explicitly cannot be found.** Up to v0.2.3 they
+  carried on with the defaults without a word. The mount is not stopped (carrying on with the defaults has not changed).
+- **On Linux, the size of a symbolic link in `lstat` (`st_size`) was always 0.** It is now the number of bytes of the target
+  path (POSIX). The result of `readlink` was right all along. Links made with v0.2.3 or before get the right value too,
+  without being made again. How they look from Windows has not changed.
+- **⚠ What was written could become invisible: Windows could write to the name of a symbolic link made on Linux.** It is now
+  refused with access denied. The Windows side does not follow links, so a write, a truncation or an overwriting create hit
+  **the link itself**, and the link got a body. From Linux it was still a link, what had been written could not be read from
+  anywhere, and the file the link points at did not change. Deleting and renaming a link and changing its attributes and
+  times work as before. A link this happened to with v0.2.3 or before shows on Windows as a symbolic link whose size is
+  not 0. Making it again on Linux (`ln -sfn`) puts it right.
+- **With an upper-case letter in the schema name or the prefix, not a single change notification from the other mounts or
+  control message (the live effect of `pgfsctl config set`) arrived.** The receiver did not quote the channel name in
+  `LISTEN`, so PostgreSQL folded it to lower case and it no longer matched the destination of the sender's `pg_notify`.
+  `pgfsctl status` still said `connected=yes`, and **the other mounts kept returning a stale cache**. It does not happen with
+  the defaults (`public` / `pgfs_`) or with names in lower case only. Only a mount of v0.2.4 receives them, so on an FS
+  whose names have upper-case letters, bring every mount to v0.2.4.
+- **`pgfsctl prune --apply` removed even what had changed since the scan.** It now looks again right before removing. A
+  registration row whose heartbeat came back after the scan, and data that an inode came to reference after the scan, are
+  kept (the numbers are in `applied.mounts_kept` / `applied.orphan_data_kept` of the JSON). Up to v0.2.3 the list decided by
+  the scan was removed as it was. For data, had it happened, the result would have been a file with a name and no contents
+  (a mount has to start and the reference has to be put back in the short time between the scan and the removal; there is
+  no report of it having happened).
+- **With an upper-case letter in the schema name or the prefix, the second run of `mkfs.pgfs` failed** (exit 1). mkfs issues
+  the names unquoted, so PostgreSQL folds them to lower case when creating, but the check for "is it already there" looked
+  for the name as written and found nothing. Nothing was broken; it was only impossible to add settings to an existing FS
+  (running mkfs again without `--clean`). It does not happen with names in lower case only.
+
 ## [v0.2.3] - 2026-12-27
 
 ### ⚠ Changes that require a migration

@@ -40,7 +40,7 @@ Lib を `Pgfs.Core` / `Pgfs.Fuse` / `Pgfs.Dokan` に分割し、libfuse バイ�
 - ✅ **`FuseFileInfo` KEEPCACHE bit**: `3`→`4` (`1<<2`) に修正 (writepage=1/direct_io=2/keep_cache=4)。pgfs は当該 bit を読まないため latent 修正。
 - ✅ **`PosixAcl` を Core→Fuse へ移動**: 正準 (PgfsAcl=Core) / 投影 (PosixAcl=Fuse) の分離を完成 (Core は PosixAcl を参照していなかった)。
 - ⏸ **symlink 引数順は変更せず**: binding の swap は libfuse の `(content, linkpath)` を直感的な managed `SymLink(path=リンク位置, target=中身)` に整える**意図的な適応**でありバグではない ([FileSystem.cs] にコメント)。よって修正不要と判断。
-- ⬜ **残: `ServiceResolver` の `#if WINDOWS` 分割** (getservbyname native = ws2_32/libc)。service 名→port の稀な fallback の純度改善なので、Core は OS 別コンパイルのまま据え置き (機能は完結)。
+- ✅ **`ServiceResolver` の `#if WINDOWS` 分割** (v0.2.4): Core に `IServiceNative` を置き、`getservbyname` の native 実装を `Pgfs.Fuse.PosixServiceNative` (libc) / `Pgfs.Dokan.WindowsServiceNative` (ws2_32) へ移して mount / assign が起動時に差し込む。services ファイルのパスは Core の実行時分岐。Core に残る `#if` は `ILogger.cs` の `#if DEBUG` だけ (OS 非依存)。
 
 **as-built の設計差分 (計画 §3-3 / §3-8 / §4 との違い)**:
 - **op 配線 = 30 op + `init` = 31** ([FuseMount.cs](../../src/fuse/src/FuseMount.cs) の `ops.*` 配線)。§3-3 / §4#5 は「25+init に簡素化 (`flush`/`fsync`/`fsyncdir`/`access`/`fallocate` を null)」を計画したが、**挙動保存を優先し fork と同じ 31 を配線** (当該 5 op は ENOSYS 返し)。§1-B / §2 / §3-3 / §4#5 の「25+init のみ」は計画値で、pgfs が意味を持って実装するのは 25 op (= §0 の ground truth と一致)。

@@ -62,7 +62,7 @@ DDL: [docs/ddl/pgfs_inode.sql](../ddl/pgfs_inode.sql)
 | `gname`       | `TEXT`      | `NOT NULL` |                     | IX4     | オーナーグループ名。                                            |
 | `st_mode`     | `INTEGER`   | `NOT NULL` |                     |         | ファイルの種類とパーミッション (chmod)。                              |
 | `st_nlink`    | `INTEGER`   | `NOT NULL` | `1`                 |         | ハードリンク数。                                              |
-| `st_size`     | `BIGINT`    | `NOT NULL` | `0`                 |         | ファイルサイズ（バイト）。ディレクトリやシンボリックリンクは **0 のまま** (理由は下記注)。      |
+| `st_size`     | `BIGINT`    | `NOT NULL` | `0`                 |         | ファイルサイズ（バイト）。ディレクトリやシンボリックリンクは **0 のまま** (理由は下記注。symlink の `lstat` には別の値を返す)。      |
 | `st_mtime`    | `TIMESTAMP` | `NOT NULL` | `CURRENT_TIMESTAMP AT TIME ZONE 'UTC'` |         | 最終更新時刻（マイクロ秒精度）。                                      |
 | `st_ctime`    | `TIMESTAMP` | `NOT NULL` | `CURRENT_TIMESTAMP AT TIME ZONE 'UTC'` |         | iノード最終変更時刻（マイクロ秒精度）。                                  |
 | `link_target` | `TEXT`      | `NULL`     |                     |         | シンボリックリンクやジャンクションの場合のリンク先パス。                          |
@@ -79,6 +79,7 @@ DDL: [docs/ddl/pgfs_inode.sql](../ddl/pgfs_inode.sql)
 * ルートディレクトリID：`BIGSERIAL` の自動採番既定値は 1 から始まるが、0 の明示 INSERT は可能である。初期データでは `id=0` を指定する ([PostgreSQL serial 型](https://www.postgresql.org/docs/17/datatype-numeric.html#DATATYPE-SERIAL))。
 * 最終アクセス時刻 `st_atime` は持ちません。`st_mtime`と同じ値を返します。
 * **ディレクトリの `st_size` は 0 固定**（エントリ数や 4096 にしない）。理由: (1) `st_size` を「エントリ数」と解釈する標準ツールは無く（`du` は `st_blocks`、`ls -l` の数字が変わるだけの装飾）、機能上の必要が無い。(2) 読み取り時 COUNT は `getattr` 毎に DB 往復が増えて InodeCache のヒット効果を潰す。(3) 書き込み時に親の件数を維持する方式は全 mutating 操作に UPDATE を足す侵襲があり、装飾目的には見合わない。よって最も安全・低コストな 0 据え置きを採用。
+* **シンボリックリンクの `st_size` は、DB では 0 のまま**にしてある。Linux の `lstat` には **リンク先パスの UTF-8 のバイト数**を返す (POSIX・v0.2.4〜)。`Pgfs.Fuse` が属性を返すときに `link_target` から出すので、v0.2.3 までに作ったリンクも、まだ DB に無い保留中のリンクも同じ値になる。`readlink` が返すバイト列と同じ変換から作るので、2 つは食い違わない。Windows (Dokan) 側の見え方は変えていない。
 
 -----
 

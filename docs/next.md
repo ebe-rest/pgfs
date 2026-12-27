@@ -18,6 +18,8 @@
 
 ## Where things stand (in a line)
 
+**v0.2.4 is implemented** (`pgfsctl` stopping on a settings file that cannot be found, the size of symlinks and refusing to write to them from Windows, notifications and mkfs with upper-case names, `prune` looking again right before removing; [CHANGELOG.md](../CHANGELOG.md) lists every change and [history.md](history.md) why).
+
 **v0.2.3 is implemented** (`pgfsctl` rejecting unknown options, re-establishing LISTEN, removing large files, `prune` keeping users' files; [CHANGELOG.md](../CHANGELOG.md) lists every change and [history.md](history.md) why).
 
 **v0.2.1 is implemented** (where settings live, the Windows permission check, deleting a filesystem from its database topology and `mkfs --purge`; [CHANGELOG.md](../CHANGELOG.md) lists every change and [history.md](history.md) why).
@@ -47,7 +49,7 @@ the 7 Windows suites, the docker runner and the 2 Citus suites have all been run
 | **A, the design** (the open points, the naming, where things move) | ✅ **Closed** | The 7 open points plus the naming convention plus where each `.cs` moves, settled against the real thing |
 | **B, the design of the in-house FUSE binding** | ✅ **Closed** | [fuse-binding.md](design/fuse-binding.md) is the source of truth. The whole public libfuse3 API against pgfs's usage (by verb) plus the struct surface plus the 6 settled design judgements |
 | **The implementation plus the e2e suites on both operating systems** | ✅ **Green (2026-06-07)** | The 4-way Core/Fuse/Dokan split plus the in-house libfuse binding plus retiring the vendor submodule. **The full Linux e2e suite 36/36 plus the Windows Dokan suite 27/27 PASS**, with the whole solution green on Windows |
-| **The post-green cleanup** | ✅ Mostly applied | The typed fuse_config (retiring the offset-64 poke) / KEEPCACHE (3->4) / moving PosixAcl into Fuse, **re-verified green on both operating systems (Linux 36/36)**. The symlink is correct by design and unchanged. Remaining: splitting `ServiceResolver` with `#if` (optional) plus macOS |
+| **The post-green cleanup** | ✅ Mostly applied | The typed fuse_config (retiring the offset-64 poke) / KEEPCACHE (3->4) / moving PosixAcl into Fuse, **re-verified green on both operating systems (Linux 36/36)**. The symlink is correct by design and unchanged. Splitting `ServiceResolver` with `#if` was applied in v0.2.4. Remaining: macOS |
 
 The main decisions of A (the details and the grounds are in [v0.2.0-plan.md](design/v0.2.0-plan.md)):
 - **The dependencies run one way**: `the tool exe -> the mechanism library (Fuse/Dokan) -> Core -> PG`. The tool
@@ -60,18 +62,13 @@ The main decisions of A (the details and the grounds are in [v0.2.0-plan.md](des
   added (YAGNI).
 - **The naming convention**: the `AssemblyName` is the lowercase `{role}.pgfs` and the `RootNamespace` is the
   Pascal `Pgfs.{Role}`.
-- **The heart of the OS branching**: the only compile-time `#if WINDOWS` is `ServiceResolver.cs` (the native
-  getservbyname = ws2_32 against libc). The Schema's default mount point and the ConfigLoader's helper context
-  are left as runtime `OperatingSystem.Is*` (benign).
+- **The heart of the OS branching**: the only compile-time `#if WINDOWS` was `ServiceResolver.cs` (the native
+  getservbyname = ws2_32 against libc), and it was removed in v0.2.4. The Schema's default mount point and the
+  ConfigLoader's helper context are left as runtime `OperatingSystem.Is*` (benign).
 
-### What remains of v0.2.0 (all optional, none urgent)
+### What remains of v0.2.0 (optional, not urgent)
 
-1. **Splitting `ServiceResolver` with `#if WINDOWS`** - turning the native `getservbyname` (ws2_32 / libc) into
-   an interface injected by each mechanism layer. A purity improvement to make Core truly "zero OS `#if`s" (it
-   is not mandatory, since the feature is complete through the per-OS compilation). For the details see
-   [fuse-binding.md, the implementation status](design/fuse-binding.md) /
-   [v0.2.0-plan.md](design/v0.2.0-plan.md).
-2. **macOS support** (the libfuse family = macFUSE / fuse-t). It can live in `Pgfs.Fuse`.
+1. **macOS support** (the libfuse family = macFUSE / fuse-t). It can live in `Pgfs.Fuse`.
 
 ## Feature additions (in the requirements but unimplemented)
 

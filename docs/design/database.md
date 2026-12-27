@@ -82,7 +82,7 @@ symlink and hardlink.
 | `gname` | `TEXT` | `NOT NULL` | | IX4 | The owning group name |
 | `st_mode` | `INTEGER` | `NOT NULL` | | | The file kind and the permissions (chmod) |
 | `st_nlink` | `INTEGER` | `NOT NULL` | `1` | | The hardlink count |
-| `st_size` | `BIGINT` | `NOT NULL` | `0` | | The file size in bytes. A directory or a symlink **stays 0** (the reason is in the note below) |
+| `st_size` | `BIGINT` | `NOT NULL` | `0` | | The file size in bytes. A directory or a symlink **stays 0** (the reason is in the note below; the `lstat` of a symlink returns another value) |
 | `st_mtime` | `TIMESTAMP` | `NOT NULL` | `CURRENT_TIMESTAMP AT TIME ZONE 'UTC'` | | The last modification time (microsecond precision) |
 | `st_ctime` | `TIMESTAMP` | `NOT NULL` | `CURRENT_TIMESTAMP AT TIME ZONE 'UTC'` | | The last inode change time (microsecond precision) |
 | `link_target` | `TEXT` | `NULL` | | | The target path of a symlink or a junction |
@@ -107,6 +107,10 @@ symlink and hardlink.
   round trip to every `getattr` and destroys the benefit of the InodeCache's hits; (3) maintaining the parent's
   count at write time is an invasive change that adds an UPDATE to every mutating operation, which does not pay
   for a decoration. Leaving it at 0, the safest and cheapest option, was therefore taken.
+* **A symbolic link's `st_size` stays 0 in the database.** The `lstat` of Linux gets **the number of UTF-8 bytes of the
+  target path** (POSIX, v0.2.4 onwards). `Pgfs.Fuse` derives it from `link_target` when it returns the attributes, so a link
+  made with v0.2.3 or before and a pending link not in the database yet get the same value. It comes from the same
+  conversion as the bytes `readlink` returns, so the two cannot disagree. How it looks from Windows (Dokan) has not changed.
 
 -----
 

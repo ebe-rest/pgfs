@@ -435,6 +435,14 @@ Every `CREATE` issues an existence-check SQL statement beforehand.
 | The root inode | `INSERT ... ON CONFLICT (parent_id, name) DO NOTHING` | Not inserted |
 | A settings row | Rows in `pgfs_settings` mean an existing FS | **The FS-specific settings take the value in the database** (since v0.2.1; see "Running it again on an existing FS" below). Only the items added in later versions are added |
 
+> **A schema name or a prefix with upper-case letters is created as a lower-case name.** mkfs issues the names unquoted, so
+> PostgreSQL folds them to lower case (`--schema MyFS` creates the schema `myfs`, `--prefix Pgfs_` creates tables such as
+> `pgfs_inode`). The settings keep the name as written, and mount works with it as it is. The existence of the schema and
+> the tables is checked with **the name after folding** (v0.2.4 onwards). Up to v0.2.3 the name was looked up as written, so
+> with upper-case letters the second mkfs failed with "already exists" (exit 1; nothing is broken). `MyFS` and `myfs` are the
+> same schema, so they cannot be separate filesystems. The existence of the user, the tablespace and the database is still
+> checked with the name as written (do not use names with upper-case letters for them).
+
 ### Running it again on an existing FS (since v0.2.1)
 
 The settings fall into three groups: **client-specific** (the toml - the connection target, `mount.*`, notify,

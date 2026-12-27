@@ -259,7 +259,9 @@ Linux で後から加わったキャッシュ・write-back・live 設定の Wind
 - named ACL による厳密なアクセス拒否・default ACL 継承 (GetFileSecurity / SetFileSecurity の投影・逆投影は既存テスト対象)
 - Alternate Data Streams (`file.txt:stream`)
 - xattr (DokanNet に xattr API なし)
-- symlink / hardlink (DokanNet の `IDokanOperations2` に未対応)
+- symlink / hardlink (DokanNet の `IDokanOperations2` に未対応)。**symlink への書き込みを断ること**だけは `e2e.ps1` の
+  `test_symlink_write_is_rejected` が見る (v0.2.4)。symlink は Windows から作れないので、**Linux のマウントで置き物を作っておく**
+  (無ければ skip): `mkdir <mount>/fixture-symlink && cd <mount>/fixture-symlink && echo target > target.txt && ln -s target.txt link`
 - POSIX 互換 range lock
 - Junction (再解析ポイント)
 

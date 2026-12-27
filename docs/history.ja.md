@@ -21,6 +21,32 @@
 
 ---
 
+## v0.2.4 — 黙って通っていたものの修正と、書き方の整理 (完了)
+
+変更の一覧は [CHANGELOG.ja.md](../CHANGELOG.ja.md)。ここには「なぜそう直したか」だけを残す。
+
+- **見つからない設定ファイルの扱いは、コマンドごとに決める**。`ConfigLoader` は「明示されたのに見つからなかった指定」を持つだけにした
+  ([ConfigLoader.cs](../src/core/src/Config/ConfigLoader.cs))。pgfsctl は DB に触る前に止める。管理コマンドが別の FS に当たるのがいちばん危ないためである。
+  mount / assign は警告して続ける。止めると fstab の起動時マウントの挙動が変わるので警告に留めた (止めるかどうかは開いたまま)。
+  mkfs は何もしない。mkfs にとって `-f` は「これから書き出すファイル」であり得る。
+- **pgfsctl の接続オプションは、`-` で始まる値を受けない** ([CliUtil.cs](../src/ctl/src/CliUtil.cs))。`prune --apply -f --json` は `--json` が設定ファイル名になり、
+  既定の接続先で `--apply` が走っていた。値の書き忘れを、設定ファイルを探す前に止める。
+- **Windows から symlink への書き込みは、本体を変える 5 つの入口で断る** ([FileSystem.cs](../src/dokan/src/FileSystem.cs))。開くこと自体は断らない (属性を読む・削除する・改名するために開く)。
+  リンク先を辿って書く案は、Windows に symlink の入口が無い (既知の制限) ので取れない。v0.2.3 までにリンクに付いた本体は、
+  Linux でリンクを作り直すまで残り、`pgfsctl prune` はこれを数えない。
+- **symlink の大きさは保存せず、属性を返すときに出す**。DB は 0 のままなので、前に作ったリンクの移行は要らず、保留中のリンクも同じ値になる。
+  `readlink` と同じ変換から作るので、2 つは食い違わない ([database.ja.md](design/database.ja.md))。
+- **通知のチャンネル名は受け手が引用する。送り手は変えていない**。`pg_notify` は名前を文字列で受け取って大文字を残すので、`LISTEN` を引用すれば一致する。
+  代わりに、v0.2.3 までのマウントは大文字の名前の FS では受け取れないままである ([control-plane.ja.md](design/control-plane.ja.md))。
+- **`prune` は消す直前に見直す**。走査と削除の間に、heartbeat が戻ることも data が参照され直すこともある。data の見直しと削除は別の文なので、
+  隙間は 1 往復まで縮むが無くならない。`--force` は今までどおり、全マウントを止めてから使う ([Pgfsctl.ja.md](Pgfsctl.ja.md))。
+- **mkfs の存在確認は、小文字に畳んだあとの名前で行う**。引用しない名前は PostgreSQL が畳むので、大文字の名前で作った FS は既に小文字の名前になっている。
+  作り方は変えず、確認のほうを合わせた ([Mkfs.ja.md](Mkfs.ja.md))。
+- **書き方の整理 4 件は、出力と挙動を変えていない**。`ServiceResolver` の `#if WINDOWS` は、Core の interface と機構層の native 呼び出しに分けた。
+  Core の中で実行時に呼び分ける案は、変更は小さいが OS 固有の P/Invoke が Core に残るので退けた。pgfsctl と GUI で重複していた status の整形は
+  `StatusFormat` に集め、`PathParser` は規約に揃え、`src` の `else` と三項演算子は 0 件にした。純粋な関数は、変更前と変更後に同じ入力を与えて
+  出力を比べた (`PathParser` は乱数 400 万ケース、status の整形は 80 万件で、不一致 0)。
+
 ## v0.2.3 — 管理コマンドの取り違えと、止まる・消えるの修正 (完了)
 
 変更の一覧は [CHANGELOG.ja.md](../CHANGELOG.ja.md)。ここには「なぜそう直したか」だけを残す。

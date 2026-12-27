@@ -183,6 +183,12 @@ for a single client, but a live `config set` (the heart of Phase 3) does not get
   the statfs TTL cache and the heartbeat).
 - The control channel and the data notifications keep sharing the same NOTIFY channel
   (`{schema}_{prefix}notify`) (told apart by the `c` of the NotifyMessage, as before).
+  - **The channel name is case-sensitive** (v0.2.4 onwards). The sender passes the name to `pg_notify` as a string, so the
+    upper-case letters stay. The receiver waits on the same name by **always quoting it**, `LISTEN "name"`. Up to v0.2.3 it
+    ran `LISTEN` unquoted, so with an upper-case letter in the schema name or the prefix PostgreSQL folded the name to
+    lower case and not a single notification arrived. A mount up to v0.2.3 still waits on the lower-case name, so it cannot
+    receive them on an FS with upper-case names (bring every mount to v0.2.4). The regression test is
+    [tests/linux/notifycase.sh](../../tests/linux/notifycase.sh).
 
 **Decision P3-1 - the executable structure = a single `pgfsctl`**: `config` and `status` go as subcommands into
 **one `pgfsctl`** (referencing Core only; no FUSE or Dokan needed).

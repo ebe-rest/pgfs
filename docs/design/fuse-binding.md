@@ -58,9 +58,10 @@ are in [../src/fuse/NOTICES.md](../../src/fuse/NOTICES.md)).
   that turns libfuse's `(content, linkpath)` into the intuitive managed `SymLink(path = where the link is,
   target = its content)`, and is not a bug (there is a comment in `FileSystem.cs`). It was therefore judged not
   to need fixing.
-- ⬜ **Remaining: splitting `ServiceResolver` with `#if WINDOWS`** (the native getservbyname = ws2_32 or libc).
-  It is a purity improvement for a rare service-name-to-port fallback, so Core is left compiled per operating
-  system (the feature is complete).
+- ✅ **Splitting the `#if WINDOWS` of `ServiceResolver`** (v0.2.4): `IServiceNative` was put in Core, and the native
+  `getservbyname` implementations moved to `Pgfs.Fuse.PosixServiceNative` (libc) /
+  `Pgfs.Dokan.WindowsServiceNative` (ws2_32), which mount and assign set in at startup. The path of the services file is a
+  runtime branch in Core. The only `#if` left in Core is the `#if DEBUG` of `ILogger.cs` (independent of the OS).
 
 **The as-built differences from the design (against the plan's 3-3 / 3-8 / section 4)**:
 - **The op wiring = 30 ops plus `init` = 31** (the `ops.*` wiring in

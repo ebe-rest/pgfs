@@ -16,6 +16,8 @@
 
 ## 現在地 (1 行)
 
+**v0.2.4 は実装完了** (見つからない設定ファイルで `pgfsctl` を止める・symlink の大きさと Windows からの書き込みの拒否・大文字を含む名前での通知と mkfs・`prune` が消す直前に見直す。変更の一覧は [CHANGELOG.ja.md](../CHANGELOG.ja.md)、理由は [history.ja.md](history.ja.md))。
+
 **v0.2.3 は実装完了** (`pgfsctl` の未知のオプションの拒否・LISTEN の張り直し・大きいファイルの削除・`prune` が利用者のファイルを消さない。変更の一覧は [CHANGELOG.ja.md](../CHANGELOG.ja.md)、理由は [history.ja.md](history.ja.md))。
 
 **v0.2.1 は実装完了** (設定の置き場・Windows の権限の判定・FS を DB の構成から消す・`mkfs --purge`。変更の一覧は [CHANGELOG.ja.md](../CHANGELOG.ja.md)、理由は [history.ja.md](history.ja.md))。
@@ -42,7 +44,7 @@ docker ランナー / Citus 2 スイートをすべて現行 HEAD で走らせ�
 | **A: 設計** (詰めポイント / 命名 / 移動先) | ✅ **クローズ** | 詰めポイント 7 件 + 命名規約 + `.cs` ごとの移動先を実物に当てて確定 |
 | **B: FUSE 内製バインディング設計** | ✅ **クローズ** | 正は [fuse-binding.ja.md](design/fuse-binding.ja.md)。libfuse3 公開 API × pgfs 使用 (動詞単位) + 構造体面 + 設計判断 6 件 |
 | **実装 + 両 OS e2e** | ✅ **緑 (2026-06-07)** | Core/Fuse/Dokan 4 分割 + libfuse 内製化 + vendor submodule 廃止。**Linux full e2e 36/36 + Windows Dokan 27/27 PASS**、Windows でフル sln 緑 |
-| **緑化後の後片付け** | ✅ おおむね適用 | 型付き fuse_config (offset-64 の直接書きを廃止) / KEEPCACHE (3→4) / PosixAcl を Fuse へ移動、**両 OS で再検証緑 (Linux 36/36)**。symlink は設計どおり正しく変更なし。残: `ServiceResolver` の `#if` 分割 (任意) と macOS |
+| **緑化後の後片付け** | ✅ おおむね適用 | 型付き fuse_config (offset-64 の直接書きを廃止) / KEEPCACHE (3→4) / PosixAcl を Fuse へ移動、**両 OS で再検証緑 (Linux 36/36)**。symlink は設計どおり正しく変更なし。`ServiceResolver` の `#if` 分割は v0.2.4 で適用済み。残: macOS |
 
 A の主な決定 (詳細と根拠は [v0.2.0-plan.ja.md](design/v0.2.0-plan.ja.md)):
 
@@ -54,16 +56,12 @@ A の主な決定 (詳細と根拠は [v0.2.0-plan.ja.md](design/v0.2.0-plan.ja.
   WinFsp を足すなら `FileSystem.cs` 以外を `Pgfs.Windows` へ抽出する (YAGNI)。
 - **命名規約**: `AssemblyName` は小文字 `{role}.pgfs`、`RootNamespace` は Pascal の `Pgfs.{Role}`。
 - **OS 分岐の芯**: コンパイル時 `#if WINDOWS` は `ServiceResolver.cs` (native getservbyname = ws2_32 対 libc)
-  だけ。Schema の既定マウントポイントと ConfigLoader のヘルパ文脈は実行時 `OperatingSystem.Is*` のまま
+  だけだったが、v0.2.4 で無くした。Schema の既定マウントポイントと ConfigLoader のヘルパ文脈は実行時 `OperatingSystem.Is*` のまま
   (無害)。
 
-### v0.2.0 の残り (いずれも任意・急がない)
+### v0.2.0 の残り (任意・急がない)
 
-1. **`ServiceResolver` の `#if WINDOWS` 分割** — native `getservbyname` (ws2_32 / libc) を各機構層から注入する
-   インタフェースにする。Core を真に「OS `#if` ゼロ」にする純度改善 (OS 別コンパイルで機能は完結しているので
-   必須ではない)。詳細は [fuse-binding.ja.md §実装ステータス](design/fuse-binding.ja.md) /
-   [v0.2.0-plan.ja.md](design/v0.2.0-plan.ja.md)。
-2. **macOS 対応** (libfuse 系 = macFUSE / fuse-t)。`Pgfs.Fuse` に同居できる。
+1. **macOS 対応** (libfuse 系 = macFUSE / fuse-t)。`Pgfs.Fuse` に同居できる。
 
 ## 機能追加 (要件にあって未実装)
 

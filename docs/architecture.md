@@ -212,6 +212,8 @@ The concrete cases are to be gathered into thin wrappers such as a future `Api.S
 - `ConfigAdmin` (Config) / `StatusAdmin` (Api): the administration logic shared by pgfsctl and the GUI. The
   mount registration, the 30-second heartbeat and the snapshot of the effective settings and the statistics are
   Api's responsibility.
+- `StatusFormat.cs`: the formatting of the status display (durations, byte counts, hit rates, on/off, reading the JSON
+  snapshot). Shared by `status` of pgfsctl and the GUI. Putting the lines together stays in each front end.
 
 **An implementation note on the data I/O (bytea chunks)**: the body of each inode is one `pgfs_data` row plus
 several `pgfs_data_chunk` rows (one row = one bytea = one chunk, with a default chunk_size of 1 MB). The large
@@ -259,8 +261,12 @@ far" (following the large object semantics). The zero padding is `decode(repeat(
   `Pg.OpenConnection` plus `using var tx = conn.BeginTransaction()` pattern as well as a
   `Pg.WithTransaction<T>` helper (when handling a `Span<byte>` it is a ref struct and cannot go in a lambda, so
   `OpenConnection` is used directly).
-- **`ServiceResolver.cs`** converts between a service name and a port through `/etc/services` or the Win32
-  `getservbyname`.
+- **`ServiceResolver.cs`** converts between a service name and a port. It looks in the table of known services, then the
+  services file of the OS, then the native `getservbyname`. The native call goes through `IServiceNative`, whose
+  implementations live in the mechanism layers (`Pgfs.Fuse.PosixServiceNative` = libc / `Pgfs.Dokan.WindowsServiceNative` =
+  ws2_32). mount and assign set it into `ServiceResolver.Native` at startup; mkfs, pgfsctl and pgfsgui, which have no
+  mechanism layer, do not use the native lookup. **No code calls this class at present** (a service name cannot be
+  written as the `Port` of the connection string).
 - **`NameNormalizer.cs`** normalizes an owner/group/principal name (full-width ASCII -> half-width, plus
   stripping the domain at `\` or `@`, plus lowercasing). It is applied to the stored names, the comparisons and
   the caller names alike, so that case and width are treated the same on both operating systems

@@ -267,7 +267,10 @@ The ❌ items in the TODO table of [docs/Assign.md](../../docs/Assign.md) are un
 - Strict access denial through named ACLs, and default ACL inheritance (the projection and reverse projection of GetFileSecurity / SetFileSecurity are covered by the existing tests)
 - Alternate Data Streams (`file.txt:stream`)
 - xattr (DokanNet has no xattr API)
-- symlink / hardlink (not supported by DokanNet's `IDokanOperations2`)
+- symlink / hardlink (not supported by DokanNet's `IDokanOperations2`). Only **that writing to a symlink is refused** is
+  watched, by `test_symlink_write_is_rejected` of `e2e.ps1` (v0.2.4). A symlink cannot be made from Windows, so
+  **make a fixture on a Linux mount first** (it is skipped without one):
+  `mkdir <mount>/fixture-symlink && cd <mount>/fixture-symlink && echo target > target.txt && ln -s target.txt link`
 - POSIX-compatible range locks
 - Junction (reparse points)
 

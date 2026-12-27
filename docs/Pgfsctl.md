@@ -56,6 +56,12 @@ settings file with `-f`**. When it began with `postgresql://` or `postgres://` i
 **pass the connection string with `-c`**. A leftover argument that looks like a connection string (one that contains
 `://`, `=` or `@`) is not echoed in the error message, so that a password does not end up in a log.
 
+**It also stops with exit 2 when the settings file given with `-f` / `--setting-file` cannot be found** (v0.2.4 onwards).
+Up to v0.2.3 it carried on without a word as if there were no settings file and went to the default connection target
+(localhost). When no settings file is given (the default name is looked up and not found), it carries on with the defaults
+as before. A connection option does not take a value that begins with `-` (when the value was forgotten, as in
+`prune --apply -f --json`, the next option used to be read as the value).
+
 ---
 
 ## `config` - looking at and changing the settings
@@ -282,6 +288,12 @@ rm  /mnt/pgfs/dir/.fuse_hidden0123456789abcdef   # remove it once you are sure i
 - **The side that removes data (the orphan data rows) is not touched at all if even one mount is alive.** `--force`
   overrides that, but it is for use **after stopping every mount**. This protection is all that `--force` lifts; the names
   of unknown origin (above) stay even with `--force`.
+- **Right before removing, it looks again whether anything has changed since the scan (v0.2.4 onwards).** A registration row
+  whose heartbeat came back between the scan (deciding what to remove) and the removal, and data that an inode has come to
+  reference, are not removed. How many were kept shows in the `kept:` line of the display and in `applied.mounts_kept` /
+  `applied.orphan_data_kept` of the JSON. Looking at the data again and removing it are separate statements, so the room for
+  something to slip in between shrinks to the round trip of one entry but does not disappear - **use `--force` after stopping
+  every mount, as before**.
 - **When `{prefix}mounts` cannot be read (an existing filesystem that has not been migrated, say), the side
   that removes data is not touched even with `--force`.** Who is alive is unknown = "cannot be seen", not
   "there are none". Run the migration ([CHANGELOG.md](../CHANGELOG.md), the changes that require a migration)

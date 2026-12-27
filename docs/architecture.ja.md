@@ -117,6 +117,7 @@ DB の 1 行に対応するエンティティ POCO を置く場所。設定モ�
 - `PruneAdmin.cs`: **異常終了が残したものの掃除** (`pgfsctl prune` の実体)。`{prefix}mounts` の古い行 / 孤児 data を、**種類ごとに違う live 判定**で消す。出所を確認できない `.fuse_hidden*` は場所を見せるだけで消さない。仕様は [Pgfsctl.ja.md §prune](Pgfsctl.ja.md)。
 - `ChunkDelete.cs`: `{prefix}data_chunk` の行を **`chunk_index` の範囲で 32 個ずつ区切って**消す。unlink・切り詰め・`prune` の孤児 data がここを通る。1 文で全部消すと、大きいファイルでコマンドタイムアウトを超えて取り消される (v0.2.3)。
 - `ConfigAdmin` (Config) / `StatusAdmin` (Api): pgfsctl と GUI が共用する管理ロジック。mount 登録、30 秒 heartbeat、実効設定・統計の snapshot は Api が担当する。
+- `StatusFormat.cs`: status 表示の整形 (時間・バイト数・ヒット率・on/off・JSON スナップショットの読み取り)。pgfsctl の `status` と GUI が共用する。行の組み立ては各フロントに置く。
 
 **データ I/O (bytea チャンク) の実装メモ**: 各 inode のデータ本体は `pgfs_data` 1 行 + `pgfs_data_chunk` 複数行 (1 行 = 1 bytea = 1 チャンク、デフォルト chunk_size = 1MB)。LO 版から **Citus Phase 1** で bytea に置き換えた (詳細は [docs/support_for_citus.ja.md](design/support_for_citus.ja.md))。write-through の WriteData は 1 SQL/チャンクの upsert (`INSERT ... ON CONFLICT (data_id, chunk_index) DO UPDATE SET payload = CASE ... END`、CASE で「中央 overlay / 末尾上書き / 0 パディング + 連結」の 3 ケース) で完結、並行 WriteFile race は PG の行ロックで自動直列化。ReadData は content cache または write-back が有効ならフルチャンクを取得し、両方 off のとき `substring(payload from N for M)` で必要範囲を取得する。write-back は dirty チャンクをメモリにまとめ、flush 時にファイル単位の tx で保存する。各チャンクの payload 長は「これまで書き込まれたバイト数」と等しい (LO セマンティクス踏襲)。0 パディングは `decode(repeat('00', N), 'hex')` (`repeat(bytea, integer)` は PG に存在しないため)。
 
@@ -131,7 +132,7 @@ DB の 1 行に対応するエンティティ POCO を置く場所。設定モ�
 
 - **`PathParser.cs`** パスをドライブ / ルート / 名前要素に分解し、別の区切り文字での再構築・ワイルドカード位置検出・前後への挿入が可能。`Lazy<>` で各部品を遅延評価。比較的しっかり書けているコンポーネント。**注意**: `PathParser.FromPath(path)` は OS デフォルトのセパレータ (`Path.DirectorySeparatorChar`) を使う。`Api` / `InodeCache` に流れるパスは常に `/` 区切りに正規化されているので、Lib 内部で呼び出すときは必ず `PathParser.FromPath(path, "/")` と明示すること。
 - **`Pg.cs`** Dapper + Npgsql のラッパ（`Query`, `QueryAsync`, `Execute`, `ExecuteAsync`）。`NpgsqlDataSource` を接続文字列ごとにキャッシュ (同じ接続文字列なら同じデータソースが返る。プールはデータソース内部で管理される)。`QuoteIdentifier` / `QuoteLiteral` でエスケープ。SQL は `Logger.Trace` に出る（`TraceQuery` 内で `Logger.IsTraceEnabled` の早期 return ガード済み、Trace 無効時は `Regex.Replace` / `JsonSerializer.Serialize` をスキップ）。`Pg.OpenConnection` + `using var tx = conn.BeginTransaction()` パターンと、`Pg.WithTransaction<T>` ヘルパも提供 (`Span<byte>` を扱うときは ref struct なので lambda にできず、直接 `OpenConnection` を使う)。
-- **`ServiceResolver.cs`** `/etc/services` または Win32 `getservbyname` でサービス名 ↔ ポート変換。
+- **`ServiceResolver.cs`** サービス名 ↔ ポート変換。既知サービス表 → OS の services ファイル → native の `getservbyname` の順に引く。native の呼び出しは `IServiceNative` 越しで、実装は機構層にある (`Pgfs.Fuse.PosixServiceNative` = libc / `Pgfs.Dokan.WindowsServiceNative` = ws2_32)。mount / assign が起動時に `ServiceResolver.Native` へ差し込み、機構層を持たない mkfs / pgfsctl / pgfsgui では native を引かない。**現在このクラスを呼ぶコードは無い** (接続文字列の `Port` にサービス名は書けない)。
 - **`NameNormalizer.cs`** owner/group/principal 名の正規化 (全角ASCII→半角 + ドメイン除去 `\`・`@` + 小文字化)。保存名・照合・呼び出し元名すべてに適用し、両 OS で大小・全半角を同一視する ([permission-interop.ja.md](design/permission-interop.ja.md) 決定 [1][2])。
 - `Indexer.cs` (`ReadOnlyIndexer<,>` / `ReadOnlyIndexer<,,>` を `PathParser`, `Pg` で使用), `Fn.cs`, `String.cs`, `Json.cs`, `Retry.cs` 各種ヘルパ。
 

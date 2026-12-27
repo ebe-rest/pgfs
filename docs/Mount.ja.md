@@ -120,6 +120,9 @@ mount.pgfs が特に使うのは:
 
 `pgfs.toml` は Mkfs と同じ TOML を使えます。
 
+**`-f` / `--setting-file` (fstab なら 1 列目) で渡した設定ファイルが見つからないときは、警告して既定値で続けます** (v0.2.4〜。v0.2.3 までは何も言わずに続けた)。
+既定値のままだと接続先は localhost なので、意図した FS に繋がっているかを警告で確かめてください。`assign.pgfs` も同じです。`pgfsctl` は続けずに exit 2 で止まります ([Pgfsctl.ja.md](Pgfsctl.ja.md))。
+
 ## write-back (`mount.write_back` / `mount.write_back_metadata`)
 
 > 現行コードとの照合: 2026-09-19 (ラウンド A 修正後)。かつてここに挙げていた 4 点 (ハードリンク経由の dirty 喪失 / 同期 close 印 / 失敗検出 / 待機期限) は **ラウンド A で修正済**で、dev サーバ実機で検証した ([§ラウンド A の修正](design/metadata-write-back-reviews.ja.md))。**ラウンド B (B-1〜B-13) も対応済**である。以下は実装の動作と意図を説明するものであり、全シナリオの耐久性を保証しない。残っている制限は [CHANGELOG.ja.md §既知の制限](../CHANGELOG.ja.md) を参照。

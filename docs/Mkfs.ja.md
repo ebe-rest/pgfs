@@ -359,6 +359,13 @@ EnsureDatabaseAsync の Phase 構造 (worker bootstrap → coordinator DB → Ci
 | ルート inode | `INSERT ... ON CONFLICT (parent_id, name) DO NOTHING` | 挿入されない |
 | 設定行 | `pgfs_settings` に行があれば既存の FS | **FS 固有の設定は DB の値を採る** (v0.2.1〜・下の §既存の FS に打ち直したとき)。後の版で足した項目だけ増える |
 
+> **大文字を含むスキーマ名・prefix は、小文字の名前として作られる。** mkfs は名前を引用せずに発行するので、PostgreSQL が
+> 小文字に畳む (`--schema MyFS` でできるスキーマは `myfs`、`--prefix Pgfs_` でできるテーブルは `pgfs_inode` など)。
+> 設定には書いたとおりの名前が残り、mount もそのまま使える。スキーマとテーブルの存在確認は、**畳んだあとの名前**で
+> 行う (v0.2.4〜)。v0.2.3 までは書いたとおりの名前で探していたので、大文字を含む名前では 2 回目の mkfs が
+> 「もうある」で失敗した (exit 1・何も壊さない)。`MyFS` と `myfs` は同じスキーマを指すので、別々の FS にはできない。
+> ユーザー・テーブルスペース・データベースの存在確認は、書いたとおりの名前のままである (大文字を含む名前は使わないこと)。
+
 ### 既存の FS に打ち直したとき (v0.2.1〜)
 
 設定は 3 つに分かれる: **クライアント固有** (toml — 接続先・`mount.*`・notify・ログ・リトライ) / **FS 固有** (DB — `audit.enabled`・`app.statfs`・`app.plperlu`・`file_system.*`) /

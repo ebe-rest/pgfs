@@ -131,6 +131,11 @@ What mount.pgfs uses in particular:
 
 The same TOML as Mkfs can be used for the `pgfs.toml`.
 
+**When the settings file given with `-f` / `--setting-file` (the first column in fstab) cannot be found, it warns and
+carries on with the defaults** (v0.2.4 onwards; up to v0.2.3 it carried on without a word). With the defaults the connection
+target is localhost, so use the warning to check that you are connected to the FS you meant. `assign.pgfs` does the same.
+`pgfsctl` does not carry on and stops with exit 2 ([Pgfsctl.md](Pgfsctl.md)).
+
 ## write-back (`mount.write_back` / `mount.write_back_metadata`)
 
 > A comparison against the current code: 2026-09-19 (after the round A fixes). The 4 points once listed here
