@@ -17,7 +17,7 @@ This file records the changes **per release tag**. The granularity is "a differe
 internal refactors are not listed as a rule ([docs/history.md](docs/history.md) and the design documents are
 authoritative for how things came about).
 
-## [Unreleased] v0.2.3
+## [v0.2.3] - 2026-12-27
 
 ### ⚠ Changes that require a migration
 
@@ -74,6 +74,11 @@ authoritative for how things came about).
   `pgfsctl config set audit.enabled true --bogus` **rewrote the value** and exited 0 up to v0.2.2, and
   `prune --forget-tombstone X --apply` given to a `pgfsctl` of v0.2.1 or before ran the ordinary `prune --apply`
   instead of removing the gravestone.
+
+### The known limitations
+
+- **On Linux, a regular file named `.fuse_hidden` plus 16 hex digits does not show up in `ls`.** It is still reachable when
+  named by path directly, and `pgfsctl prune` shows where it is ([docs/Mount.md](docs/Mount.md)).
 
 ## [v0.2.2] - 2026-10-04
 

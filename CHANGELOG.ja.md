@@ -15,7 +15,7 @@
 このファイルは**リリースタグ単位**の変更を記録する。粒度は「利用者が見て分かる差分」で、
 内部リファクタは原則載せない (経緯は [docs/history.ja.md](docs/history.ja.md) と各設計 doc が正)。
 
-## [Unreleased] v0.2.3
+## [v0.2.3] - 2026-12-27
 
 ### ⚠ 移行が必要な変更
 
@@ -51,6 +51,11 @@
 - **`pgfsctl` が未知のオプションを無視して、意図と違う操作を成功として実行していた**のを直した。
   例: `pgfsctl config set audit.enabled true --bogus` は v0.2.2 まで**値を書き換えて** exit 0、
   v0.2.1 以前の `pgfsctl` に `prune --forget-tombstone X --apply` を渡すと墓標でなく通常の `prune --apply` が走っていた。
+
+### 既知の制限
+
+- **Linux で、`.fuse_hidden` + 16 桁の 16 進という名前の通常ファイルは `ls` に出ない。** パスを直接指定すれば辿れ、
+  `pgfsctl prune` が場所を表示する ([docs/Mount.ja.md](docs/Mount.ja.md))。
 
 ## [v0.2.2] - 2026-10-04
 
