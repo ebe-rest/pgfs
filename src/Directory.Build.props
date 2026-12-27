@@ -19,7 +19,7 @@
   -->
   <PropertyGroup>
     <EnforceCodeStyleInBuild>true</EnforceCodeStyleInBuild>
-    <Version>0.2.3</Version>
+    <Version>0.2.4</Version>
     <Product>pgfs</Product>
     <Company>ebe-rest</Company>
     <Authors>ebe-rest</Authors>
