@@ -406,6 +406,49 @@ function test_truncate_to_zero {
 	Pass
 }
 
+function test_symlink_write_is_rejected {
+	# ★ **A symlink cannot be written from Windows** (v0.2.4). The Windows side does not follow symlinks, so opening
+	#   the name returns the inode of the link itself. Up to v0.2.3 a write, a truncate and an overwriting create went
+	#   straight through, and a body was attached to the inode of the link (from Linux it stays a link, and what was
+	#   written cannot be seen).
+	#   **A symlink cannot be created from Windows**, so a fixture made beforehand on a Linux mount is used (skip without it):
+	#     mkdir <mount>/fixture-symlink && cd <mount>/fixture-symlink && echo target > target.txt && ln -s target.txt link
+	#   Only operations that get rejected are done, so the fixture can be reused any number of times.
+	$dir = Join-Path $MountRoot "fixture-symlink"
+	$link = Join-Path $dir "link"
+	if (-not (Test-Path -LiteralPath $link)) {
+		Skip "the symlink fixture is missing ($link). Create it on a Linux mount (tests/windows/README.md)"
+		return
+	}
+	$item = Get-Item -LiteralPath $link -Force
+	if (-not ($item.Attributes -band [System.IO.FileAttributes]::ReparsePoint)) {
+		Fail "the fixture does not look like a symlink (attributes=$($item.Attributes))"
+		return
+	}
+	$before = $item.Length
+	$ops = [ordered]@{
+		"append"             = { [System.IO.File]::AppendAllText($link, "X") }
+		"create (overwrite)" = { [System.IO.File]::WriteAllText($link, "overwritten") }
+		"open with Truncate" = { $fs = [System.IO.File]::Open($link, 'Truncate', 'Write'); $fs.Close() }
+		"SetLength"          = { $fs = [System.IO.File]::Open($link, 'Open', 'ReadWrite'); try { $fs.SetLength(3) } finally { $fs.Close() } }
+	}
+	foreach ($name in $ops.Keys) {
+		$rejected = $false
+		try { & $ops[$name] } catch { $rejected = $true }
+		if (-not $rejected) {
+			Fail "$name on the symlink went through (it should be rejected)"
+			return
+		}
+	}
+	Assert-Eq $before (Get-Item -LiteralPath $link -Force).Length "size of the symlink (after the writes were rejected)"; if (Test-Failed) { return }
+	# The regular file it points at can be written as before (only the symlink is rejected).
+	$target = Join-Path $dir "target.txt"
+	$len = (Get-Item -LiteralPath $target).Length
+	[System.IO.File]::AppendAllText($target, "")
+	Assert-Eq $len (Get-Item -LiteralPath $target).Length "size of the target file"; if (Test-Failed) { return }
+	Pass
+}
+
 # The Windows-side regression for the data_id lifecycle (docs/design/data-id-lifecycle.md).
 # Dokan exposes neither st_ino nor nlink, so the hardlink sharing itself is checked on the Linux side.
 # Here it checks that, now that **a truncate to 0 no longer deletes the data row**, zeroing and then rewriting still works.
@@ -1294,6 +1337,7 @@ try {
 	Invoke-Test test_truncate_grow
 	Invoke-Test test_truncate_to_zero
 Invoke-Test test_truncate_zero_then_rewrite
+Invoke-Test test_symlink_write_is_rejected
 
 	# rename
 	Invoke-Test test_rename_file

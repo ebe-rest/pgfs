@@ -365,6 +365,31 @@ test_symlink_absolute() {
 	pass
 }
 
+test_symlink_lstat_size_is_target_length() {
+	# ★ **The st_size that `lstat` gives for a symlink is the number of bytes of the target path** (POSIX, v0.2.4).
+	#   Up to v0.2.3 it was always 0 (`readlink` was right and only the size was 0). A program that sizes its buffer
+	#   from `st_size` and then calls `readlink` allocates 0 bytes.
+	#   It is **the number of bytes, not of characters**, so a multibyte target is always mixed in (it makes an
+	#   implementation that returns the number of characters fail).
+	local dir="$TEST_ROOT/t53_sl_size"
+	rm -rf "$dir" 2>/dev/null; mkdir -p "$dir" || { fail "mkdir"; return; }
+	local target name want got n=0
+	for target in "a" "t53_target.txt" "../relative/path" "/absolute/does/not/exist" "日本語/リンク先.txt"; do
+		n=$((n+1)); name="$dir/l$n"
+		ln -s "$target" "$name" || { fail "ln -s ($target)"; return; }
+		want=$(printf '%s' "$target" | wc -c)
+		got=$(stat -c %s "$name")
+		assert_eq "$want" "$got" "st_size of the symlink to '$target'" || return
+		# It must not disagree with the length readlink returns (the same value is made in two places, so fixing only one of them splits them).
+		assert_eq "$want" "$(readlink "$name" | tr -d '\n' | wc -c)" "readlink length for '$target'" || return
+	done
+	# The size of a regular file is as before (only symlinks are treated specially).
+	printf 'twelve bytes' > "$dir/plain.txt"
+	assert_eq "12" "$(stat -c %s "$dir/plain.txt")" "st_size of a regular file" || return
+	rm -rf "$dir"
+	pass
+}
+
 # --- hard links ---
 
 test_hardlink_basic() {
@@ -1145,6 +1170,7 @@ run test_chown_self
 run test_symlink_basic
 run test_symlink_dangling
 run test_symlink_absolute
+run test_symlink_lstat_size_is_target_length
 
 # hard links
 run test_hardlink_basic

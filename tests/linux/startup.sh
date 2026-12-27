@@ -295,6 +295,30 @@ url_from_settings() {
 	echo "$url"
 }
 
+test_missing_setting_file_warns() {
+	# ★ **When a settings file given explicitly cannot be found, a warning is given** (v0.2.4).
+	#   It used to be treated the same as "no settings file", going on to the default destination (localhost)
+	#   without a word. It does not stop (so as not to change how a mount from fstab at boot behaves). Failing to
+	#   connect and exiting is the usual outcome, so whether the mount succeeds does not matter here: only the warning
+	#   in the parent's output is checked. A timeout is applied so that connection retries do not drag it out.
+	local missing="/no/such/dir/missing-startup.toml" out
+	mkdir -p "$MOUNT_ROOT" 2>/dev/null
+	out=$(timeout 60 "$BIN/mount.pgfs" --setting-file "$missing" --connection "Host=127.0.0.1;Port=1;Database=x;Username=x;Timeout=2" --retry-max-attempts 1 "$MOUNT_ROOT" 2>&1)
+	unmount_clean
+	if ! echo "$out" | grep -q "settings file '$missing' was not found"; then
+		fail "no warning about the settings file that cannot be found: $(echo "$out" | head -3)"
+		return
+	fi
+	# When it is found there is no warning.
+	out=$(mount_capture)
+	unmount_clean
+	if echo "$out" | grep -q "was not found"; then
+		fail "the warning is given although the settings file was found"
+		return
+	fi
+	pass
+}
+
 test_url_connection_mounts() {
 	# ★ **A connection string in the URL form (a libpq connection URI) mounts.**
 	#   Npgsql does not interpret URIs, so before, both `-c postgresql://...` and a URI in the first column of fstab
@@ -459,6 +483,7 @@ run test_started_pid_is_the_daemon
 run test_daemon_logs_to_syslog
 run test_unknown_owner_falls_back
 run test_allow_other_without_default_permissions_warns
+run test_missing_setting_file_warns
 run test_url_connection_mounts
 run test_url_unknown_parameter_is_rejected_clearly
 run test_url_connection_password_is_masked

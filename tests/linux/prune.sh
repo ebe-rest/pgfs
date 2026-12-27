@@ -291,6 +291,22 @@ test_config_set_live_exit1_when_db_unreachable() {
 	pass
 }
 
+test_ctl_rejects_missing_setting_file() {
+	# ★ **When a settings file given explicitly cannot be found, pgfsctl stops with exit 2 before touching the database**
+	#   (v0.2.4). It used to go on silently to the default destination (localhost). Forgetting the value, as in
+	#   `prune --apply -f --json`, made `--json` the file name, and --apply ran against the default destination.
+	local out rc secret="CTLFILESECRETpw"
+	out=$("$BIN/pgfsctl" status -f "/no/such/dir/ctl-missing.toml" 2>&1); rc=$?
+	if [ "$rc" != "2" ]; then fail "-f with a file that does not exist exited $rc (expected 2)"; return; fi
+	if ! echo "$out" | grep -q "ctl-missing.toml"; then fail "the file name is not in the error message: $out"; return; fi
+	out=$("$BIN/pgfsctl" prune --apply -f --json 2>&1); rc=$?
+	if [ "$rc" != "2" ]; then fail "-f without a value (an option follows it) exited $rc (expected 2)"; return; fi
+	out=$("$BIN/pgfsctl" status -f "postgresql://u:$secret@127.0.0.1:1/x" 2>&1); rc=$?
+	if [ "$rc" != "2" ]; then fail "-f given a connection URL exited $rc (expected 2)"; return; fi
+	if echo "$out" | grep -q "$secret"; then fail "the password is in the error message"; return; fi
+	pass
+}
+
 test_status_folds_old_rows() {
 	# ★ **status folds rows whose heartbeat is at least 10 minutes old (except tombstones) out of the list and
 	#   Layer 3** (v0.2.2). Tombstones are shown. When there is something to clean up, a one-line summary
@@ -907,6 +923,76 @@ test_prune_keeps_real_leftover_after_kill() {
 	pass
 }
 
+# ----- v0.2.4: right before deleting, check again that the state has not changed since the scan -----
+
+RECHECK_GONE="PRUNETEST-RECHECK-A"
+RECHECK_BACK="PRUNETEST-RECHECK-B"
+RECHECK_NAME="prunetest_recheck_revived"
+RECHECK_FN="${SCHEMA}.pgfs_prunetest_slow_delete"
+recheck_cleanup() {
+	q "drop trigger if exists pgfs_prunetest_slow_delete on ${SCHEMA}.${PREFIX}mounts" >/dev/null
+	q "drop function if exists ${RECHECK_FN}()" >/dev/null
+	q "delete from ${SCHEMA}.${PREFIX}mounts where mount_id in ('$RECHECK_GONE','$RECHECK_BACK')" >/dev/null
+	q "delete from ${SCHEMA}.${PREFIX}inode where parent_id = 0 and name = '$RECHECK_NAME'" >/dev/null
+	if [ -n "${ORPHAN_ID:-}" ]; then
+		q "delete from ${SCHEMA}.${PREFIX}data_chunk where data_id = $ORPHAN_ID" >/dev/null
+		q "delete from ${SCHEMA}.${PREFIX}data where id = $ORPHAN_ID" >/dev/null
+	fi
+}
+
+test_prune_rechecks_state_right_before_delete() {
+	# ★ **Whatever changed state after the scan is not deleted** (v0.2.4).
+	#   Up to v0.2.3 the list decided by the scan was deleted as it was. A registration row whose heartbeat came back
+	#   after the scan was deleted, and so was data that an inode came to reference after the scan (the latter leaves
+	#   a file that has a name but no content).
+	#
+	#   **To get in between the scan and the delete, a trigger that slows down the DELETE of the first row is attached.**
+	#   The registration rows are deleted in host order, so while the DELETE of A (the first) is asleep, the heartbeat
+	#   of B (the later one) is advanced and a reference is attached to the orphan data.
+	#   If the interruption is too early (before the scan), B looks live and the data side is skipped; if it is too
+	#   late, both B and the data are deleted. **It fails whichever way it misses**, so a drift in timing cannot turn
+	#   it green.
+	umount_all
+	drop_dead_rows
+	prune --apply >/dev/null
+	recheck_cleanup
+	local old="(now() at time zone 'UTC') - interval '2 days'" id
+	for id in "$RECHECK_GONE:prunetest-a" "$RECHECK_BACK:prunetest-b"; do
+		q "insert into ${SCHEMA}.${PREFIX}mounts (mount_id, host, pid, mountpoint, mode, started_at, heartbeat_at, config, stats)
+		   values ('${id%%:*}', '${id##*:}', 999094, '/tmp/prunetest', 'fuse', $old, $old, '{}'::jsonb, '{}'::jsonb)" >/dev/null
+	done
+	make_orphan_data || { fail "cannot create the orphan data (a precondition)"; recheck_cleanup; return; }
+	q "insert into ${SCHEMA}.${PREFIX}data_chunk (data_id, chunk_index, payload, created_by, updated_by)
+	   values ($ORPHAN_ID, 0, 'RECHECKBODY'::bytea, 'prunetest', 'prunetest')" >/dev/null
+	if ! q "create function ${RECHECK_FN}() returns trigger language plpgsql as \$\$begin if old.mount_id = '$RECHECK_GONE' then perform pg_sleep(4); end if; return old; end\$\$" >/dev/null \
+		|| ! q "create trigger pgfs_prunetest_slow_delete before delete on ${SCHEMA}.${PREFIX}mounts for each row execute function ${RECHECK_FN}()" >/dev/null; then
+		skip "cannot attach the trigger that slows the DELETE down (the privileges, or the kind of table)"; recheck_cleanup; return
+	fi
+
+	local out; out="$(mktemp)"
+	prune --apply > "$out" &
+	local bg=$!
+	sleep 1.5
+	# The DELETE of A should be asleep at this point. Advance the heartbeat of B and attach a reference to the data that was an orphan.
+	q "update ${SCHEMA}.${PREFIX}mounts set heartbeat_at = (now() at time zone 'UTC') where mount_id = '$RECHECK_BACK'" >/dev/null
+	q "insert into ${SCHEMA}.${PREFIX}inode (parent_id, name, uname, gname, st_mode, data_id, created_by, updated_by)
+	   values (0, '$RECHECK_NAME', 'prunetest', 'prunetest', 33188, $ORPHAN_ID, 'prunetest', 'prunetest')" >/dev/null
+	wait "$bg"
+	local json; json="$(cat "$out")"; rm -f "$out"
+
+	local failed=""
+	if [ "$(echo "$json" | jval applied.skipped_because_live)" != "False" ]; then failed="the data side was skipped by the live gate (the interruption came before the scan)"; fi
+	if [ -z "$failed" ] && row_exists "$RECHECK_GONE"; then failed="the row whose heartbeat stayed old (A) was not deleted"; fi
+	if [ -z "$failed" ] && ! row_exists "$RECHECK_BACK"; then failed="the row whose heartbeat came back after the scan (B) was deleted"; fi
+	if [ -z "$failed" ] && ! orphan_row_exists; then failed="the data that came to be referenced after the scan was deleted"; fi
+	if [ -z "$failed" ] && [ "$(q "select count(*) from ${SCHEMA}.${PREFIX}data_chunk where data_id = $ORPHAN_ID" | head -1)" != "1" ]; then failed="the chunk of the data that came to be referenced after the scan was deleted"; fi
+	if [ -z "$failed" ] && [ "$(echo "$json" | jval applied.mounts_kept)" != "1" ]; then failed="applied.mounts_kept is not 1 ($(echo "$json" | jval applied.mounts_kept))"; fi
+	if [ -z "$failed" ] && [ "$(echo "$json" | jval applied.orphan_data_kept)" != "1" ]; then failed="applied.orphan_data_kept is not 1 ($(echo "$json" | jval applied.orphan_data_kept))"; fi
+	recheck_cleanup
+	if [ -n "$failed" ]; then fail "$failed"; return; fi
+	pass
+}
+
 # ===== run =====
 
 if ! command -v fusermount3 >/dev/null 2>&1; then
@@ -936,6 +1022,7 @@ run test_prune_never_deletes_unverified_hidden_names
 run test_prune_check_ignores_only_unverified
 run test_prune_unverified_path_is_unambiguous
 run test_prune_keeps_real_leftover_after_kill
+run test_prune_rechecks_state_right_before_delete
 run test_mount_start_reaps_same_host_dead_rows
 run test_prune_treats_same_host_dead_row_as_stale
 run test_prune_check_exit_code
@@ -943,6 +1030,7 @@ run test_prune_rejects_unknown_options
 run test_ctl_exit1_when_db_unreachable
 run test_ctl_does_not_echo_connection_argument
 run test_config_set_live_exit1_when_db_unreachable
+run test_ctl_rejects_missing_setting_file
 run test_status_folds_old_rows
 run test_forget_tombstone_by_id
 run test_forget_tombstone_refuses_non_tombstone
