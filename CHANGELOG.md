@@ -17,7 +17,7 @@ This file records the changes **per release tag**. The granularity is "a differe
 internal refactors are not listed as a rule ([docs/history.md](docs/history.md) and the design documents are
 authoritative for how things came about).
 
-## [Unreleased] v0.2.4
+## [v0.2.4] - 2026-12-28
 
 ### ⚠ Changes that require a migration
 
@@ -65,6 +65,20 @@ authoritative for how things came about).
   names quoted, so it did not find the tables PostgreSQL had created under the lower-case names. It ended without removing
   anything. The clean-up of the old registration rows of the same host at the start of a mount did not work either, for the
   same reason.
+
+### The known limitations
+
+- **`mount.pgfs` / `assign.pgfs` only warn when the settings file given explicitly is not found; they do not stop.** They carry
+  on with the defaults (the connection goes to localhost). `pgfsctl` stops with exit 2.
+- **`pgfsctl prune --apply` rechecks each orphan data row right before removing it, but the recheck and the removal are separate
+  statements.** The window shrank from "between the scan and the removal" to the removal of that one row (several round trips
+  for a large one, since chunks go 32 at a time); it is not gone. Use `--force` only after stopping every mount, as before
+  ([docs/Pgfsctl.md](docs/Pgfsctl.md)).
+- **Write the schema name and the prefix the same way on every client.** PostgreSQL folds an unquoted name to lower case, so
+  `MyFS` and `myfs` reach the same tables, but the notification channel is named after the name as written: mounts that
+  spell it differently do not receive each other's change notifications.
+- **On Linux, a regular file named `.fuse_hidden` plus 16 hex digits does not show up in `ls`** (unchanged from v0.2.3,
+  [docs/Mount.md](docs/Mount.md)).
 
 ## [v0.2.3] - 2026-12-27
 
