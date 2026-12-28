@@ -58,8 +58,8 @@ settings file with `-f`**. When it began with `postgresql://` or `postgres://` i
 
 **It also stops with exit 2 when the settings file given with `-f` / `--setting-file` cannot be found** (v0.2.4 onwards).
 Up to v0.2.3 it carried on without a word as if there were no settings file and went to the default connection target
-(localhost). When no settings file is given (the default name is looked up and not found), it carries on with the defaults
-as before. A connection option does not take a value that begins with `-` (when the value was forgotten, as in
+(localhost). When no settings file is given (the default name is looked up and not found), and when the value is empty
+(`-f ""` = read no settings file), it carries on as before. A connection option does not take a value that begins with `-` (when the value was forgotten, as in
 `prune --apply -f --json`, the next option used to be read as the value).
 
 ---
@@ -291,9 +291,11 @@ rm  /mnt/pgfs/dir/.fuse_hidden0123456789abcdef   # remove it once you are sure i
 - **Right before removing, it looks again whether anything has changed since the scan (v0.2.4 onwards).** A registration row
   whose heartbeat came back between the scan (deciding what to remove) and the removal, and data that an inode has come to
   reference, are not removed. How many were kept shows in the `kept:` line of the display and in `applied.mounts_kept` /
-  `applied.orphan_data_kept` of the JSON. Looking at the data again and removing it are separate statements, so the room for
-  something to slip in between shrinks to the round trip of one entry but does not disappear - **use `--force` after stopping
-  every mount, as before**.
+  `applied.orphan_data_kept` of the JSON (`mounts_kept` also counts a row that another `prune` removed first and a row that
+  became a gravestone after the scan). Looking at the data again and removing it are separate statements, so the room for
+  something to slip in between shrinks from "between the scan and the removal" to "from looking at that one entry again until
+  its chunks and its data row are gone" (chunks go 32 at a time, so a large one takes several round trips), but it does not
+  disappear - **use `--force` after stopping every mount, as before**.
 - **When `{prefix}mounts` cannot be read (an existing filesystem that has not been migrated, say), the side
   that removes data is not touched even with `--force`.** Who is alive is unknown = "cannot be seen", not
   "there are none". Run the migration ([CHANGELOG.md](../CHANGELOG.md), the changes that require a migration)

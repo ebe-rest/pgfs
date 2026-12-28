@@ -443,9 +443,13 @@ function test_symlink_write_is_rejected {
 	Assert-Eq $before (Get-Item -LiteralPath $link -Force).Length "size of the symlink (after the writes were rejected)"; if (Test-Failed) { return }
 	# The regular file it points at can be written as before (only the symlink is rejected).
 	$target = Join-Path $dir "target.txt"
+	# Overwrite with content of the same length (so that the fixture does not grow on every run). When the write goes
+	# through, the content changes.
 	$len = (Get-Item -LiteralPath $target).Length
-	[System.IO.File]::AppendAllText($target, "")
-	Assert-Eq $len (Get-Item -LiteralPath $target).Length "size of the target file"; if (Test-Failed) { return }
+	$body = "w" + ([guid]::NewGuid().ToString("N")).Substring(0, [Math]::Max(0, [int]$len - 1))
+	$body = $body.Substring(0, [Math]::Min($body.Length, [int]$len))
+	[System.IO.File]::WriteAllText($target, $body)
+	Assert-Eq $body ([System.IO.File]::ReadAllText($target)) "content of the target file (after writing)"; if (Test-Failed) { return }
 	Pass
 }
 

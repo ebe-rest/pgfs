@@ -114,6 +114,13 @@ check_idempotent() {
 	local body; body=$(cat "$MNT/mkfscase.txt" 2>/dev/null); rm -f "$MNT/mkfscase.txt" 2>/dev/null
 	umount_fs
 	if [ "$body" != "body" ]; then fail "cannot read and write on the file system after mkfs was run twice ('$body')"; return 1; fi
+	# The administrative command works with the same name too (as written, upper case included). For a while prune alone
+	# quoted the names always, so with a name that has an upper-case letter the tables were not found and it failed with
+	# exit 1. This is a dry run, so nothing is removed.
+	"$BIN/pgfsctl" prune -c "$CONN" -s "$schema" -x "$prefix" > "$TMP_DIR/prune.log" 2>&1; rc=$?
+	if [ "$rc" != "0" ]; then fail "pgfsctl prune (dry run) exited $rc: $(tail -1 "$TMP_DIR/prune.log")"; return 1; fi
+	"$BIN/pgfsctl" status -c "$CONN" -s "$schema" -x "$prefix" > "$TMP_DIR/status.log" 2>&1; rc=$?
+	if [ "$rc" != "0" ]; then fail "pgfsctl status exited $rc: $(tail -1 "$TMP_DIR/status.log")"; return 1; fi
 	return 0
 }
 

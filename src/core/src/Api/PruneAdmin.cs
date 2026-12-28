@@ -79,7 +79,10 @@ public sealed class PruneAdmin
 		this.tablePrefix = tablePrefix;
 	}
 
-	private string QualifiedTable(string name) => $"\"{this.schemaName}\".\"{this.tablePrefix}{name}\"";
+	// The same quoting rule as the other entry points (Api / StatusAdmin / mkfs). This one used to quote **always**, so with
+	// a schema name or a prefix that has an upper-case letter (which PostgreSQL folded to lower case when creating it) the
+	// tables were not found and prune failed with exit 1.
+	private string QualifiedTable(string name) => $"{Pg.QuoteIdentifier(this.schemaName)}.{Pg.QuoteIdentifier(this.tablePrefix + name)}";
 
 	/// <summary>Counts the leftovers (**read-only**).</summary>
 	public PruneReport Scan(long mountsGraceSeconds) {

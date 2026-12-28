@@ -23,7 +23,7 @@ authoritative for how things came about).
 
 - **`pgfsctl` stops with exit 2 when the settings file given with `-f` / `--setting-file` cannot be found** (nothing is
   done). Up to v0.2.3 it carried on without a word as if there were no settings file and went to the default connection
-  target (localhost). A script with a mistyped path has so far ended in a failed connection (exit 1) or in an operation on
+  target (localhost) (an empty value, `-f ""`, means "read no settings file" and passes as before). A script with a mistyped path has so far ended in a failed connection (exit 1) or in an operation on
   another FS on the same host.
 - **The connection options of `pgfsctl` do not take a value that begins with `-`** (exit 2). When the value was forgotten, as
   in `pgfsctl prune --apply -f --json`, the next option was read as the value up to v0.2.3.
@@ -32,6 +32,9 @@ authoritative for how things came about).
 
 - **`mount.pgfs` / `assign.pgfs` warn when a settings file that was given explicitly cannot be found.** Up to v0.2.3 they
   carried on with the defaults without a word. The mount is not stopped (carrying on with the defaults has not changed).
+  **When a connection string was written where the settings file belongs (the first column of fstab, for example), its value
+  is shown neither in the warning nor in the `param:` line at start-up.** Up to v0.2.3 the `param: setting.file = ...` line of
+  the start-up log showed it, password included.
 - **On Linux, the size of a symbolic link in `lstat` (`st_size`) was always 0.** It is now the number of bytes of the target
   path (POSIX). The result of `readlink` was right all along. Links made with v0.2.3 or before get the right value too,
   without being made again. How they look from Windows has not changed.
@@ -49,7 +52,8 @@ authoritative for how things came about).
   whose names have upper-case letters, bring every mount to v0.2.4.
 - **`pgfsctl prune --apply` removed even what had changed since the scan.** It now looks again right before removing. A
   registration row whose heartbeat came back after the scan, and data that an inode came to reference after the scan, are
-  kept (the numbers are in `applied.mounts_kept` / `applied.orphan_data_kept` of the JSON). Up to v0.2.3 the list decided by
+  kept (the numbers are in `applied.mounts_kept` / `applied.orphan_data_kept` of the JSON; `mounts_kept` also counts a row
+  that another `prune` removed first and a row that became a gravestone after the scan). Up to v0.2.3 the list decided by
   the scan was removed as it was. For data, had it happened, the result would have been a file with a name and no contents
   (a mount has to start and the reference has to be put back in the short time between the scan and the removal; there is
   no report of it having happened).
@@ -57,6 +61,10 @@ authoritative for how things came about).
   the names unquoted, so PostgreSQL folds them to lower case when creating, but the check for "is it already there" looked
   for the name as written and found nothing. Nothing was broken; it was only impossible to add settings to an existing FS
   (running mkfs again without `--clean`). It does not happen with names in lower case only.
+- **With an upper-case letter in the schema name or the prefix, `pgfsctl prune` failed with exit 1.** Only `prune` issued the
+  names quoted, so it did not find the tables PostgreSQL had created under the lower-case names. It ended without removing
+  anything. The clean-up of the old registration rows of the same host at the start of a mount did not work either, for the
+  same reason.
 
 ## [v0.2.3] - 2026-12-27
 

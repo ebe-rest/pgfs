@@ -117,7 +117,8 @@ public sealed class ConfigLoader
 			if (this.ResolvedTomlPath != null) {
 				LoadFromToml(this.ResolvedTomlPath);
 			}
-			if (this.ResolvedTomlPath == null && this.rawByFullKey.TryGetValue(Schema.Setting.File.FullKey, out var asked)) {
+			// An empty value (`-f ""`) has always meant "read no settings file", so it does not count as not found.
+			if (this.ResolvedTomlPath == null && this.rawByFullKey.TryGetValue(Schema.Setting.File.FullKey, out var asked) && asked != "") {
 				this.MissingSettingFile = asked;
 			}
 		}
@@ -278,6 +279,10 @@ public sealed class ConfigLoader
 	}
 
 	private static string MaskSecret(string fullKey, string value) {
+		// When a connection string arrives where the name of the settings file belongs (written by mistake in the first column
+		// of fstab, for example), its content is not shown at all: the password used to appear in the `param: setting.file = ...`
+		// line at start-up and in the warning for a file that was not found.
+		if (fullKey == Schema.Setting.File.FullKey) { return ConnectionStringMask.HideIfLooksLikeConnection(value); }
 		// Hides both the kv form and the URL form (it used to cover only the kv form, so a URL's password came out in plain text).
 		return ConnectionStringMask.MaskIfConnection(fullKey, value);
 	}
@@ -451,7 +456,8 @@ public sealed class ConfigLoader
 		// unintended filesystem. It does not stop, but it always says so (stopping would change the behaviour of
 		// boot-time fstab mounts, so v0.2.4 only warns).
 		if (loader.MissingSettingFile != null) {
-			loader.Warnings.Add($"settings file '{loader.MissingSettingFile}' was not found. Continuing with the defaults as if there were no settings file (check that the connection target is the one you intended).");
+			// A connection string written by mistake where the settings file belongs carries a password. It is kept out of the warning.
+			loader.Warnings.Add($"settings file '{ConnectionStringMask.HideIfLooksLikeConnection(loader.MissingSettingFile)}' was not found. Continuing with the defaults as if there were no settings file (check that the connection target is the one you intended).");
 		}
 		var db = loader.BuildDatabaseConfig();
 		var store = new ConfigStore(

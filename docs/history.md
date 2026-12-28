@@ -51,11 +51,17 @@ The list of changes is in [CHANGELOG.md](../CHANGELOG.md). This entry only keeps
   upper-case letters, so quoting `LISTEN` is enough to make them match. The price is that a mount up to v0.2.3 still does not
   receive on an FS with upper-case names ([control-plane.md](design/control-plane.md)).
 - **`prune` looks again right before removing.** Between the scan and the removal a heartbeat can come back and data can be
-  referenced again. Looking at the data and removing it are separate statements, so the gap shrinks to one round trip but does
-  not close, and `--force` is still for use after stopping every mount ([Pgfsctl.md](Pgfsctl.md)).
+  referenced again. Looking at the data and removing it are separate statements, so the gap shrinks to the removal of that one
+  entry (several round trips for a large one, since chunks go 32 at a time) but does not close, and `--force` is still for use
+  after stopping every mount ([Pgfsctl.md](Pgfsctl.md)).
 - **mkfs checks for existence with the name after folding to lower case.** Unquoted names are folded by PostgreSQL, so an FS made
   with upper-case names already has lower-case ones. The way of creating was left alone and only the check was brought in line
-  with it ([Mkfs.md](Mkfs.md)).
+  with it ([Mkfs.md](Mkfs.md)). `pgfsctl prune` was the one place that quoted the names always, so it could not find those
+  tables; it now quotes by the same rule as everything else.
+- **A connection string that arrives where the settings file belongs is kept out of the warning and the log.** The mount
+  warning for a file that cannot be found would have printed it, and the `param: setting.file = ...` line at start-up had
+  always printed it. The test for "looks like a connection string" is shared with `pgfsctl`. An empty value (`-f ""`) still
+  means "read no settings file" and is not treated as not found.
 - **Four writing-style cleanups changed neither the output nor the behaviour.** The `#if WINDOWS` of `ServiceResolver` became an
   interface in Core with the native calls in the mechanism layers; branching at run time inside Core would have been a smaller
   change but would have left OS-specific P/Invoke there. The formatting of status, duplicated in pgfsctl and the GUI, was

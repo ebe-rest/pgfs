@@ -301,6 +301,13 @@ test_ctl_rejects_missing_setting_file() {
 	if ! echo "$out" | grep -q "ctl-missing.toml"; then fail "the file name is not in the error message: $out"; return; fi
 	out=$("$BIN/pgfsctl" prune --apply -f --json 2>&1); rc=$?
 	if [ "$rc" != "2" ]; then fail "-f without a value (an option follows it) exited $rc (expected 2)"; return; fi
+	# Tell it apart from the exit 2 of "file not found": had it been read as the value, the message would be about
+	# looking for a file named `--json`.
+	if echo "$out" | grep -q -e "'--json' was not found"; then fail "the next option was read as the value of -f: $out"; return; fi
+	# An empty value (`-f ""`) means "read no settings file" and does not count as not found (the destination is
+	# unreachable, so the exit code is 1).
+	out=$("$BIN/pgfsctl" status -f "" -c "Host=127.0.0.1;Port=1;Database=x;Username=x;Timeout=2" 2>&1); rc=$?
+	if [ "$rc" != "1" ]; then fail "-f \"\" exited $rc (expected 1 = it goes on to connect without a settings file)"; return; fi
 	out=$("$BIN/pgfsctl" status -f "postgresql://u:$secret@127.0.0.1:1/x" 2>&1); rc=$?
 	if [ "$rc" != "2" ]; then fail "-f given a connection URL exited $rc (expected 2)"; return; fi
 	if echo "$out" | grep -q "$secret"; then fail "the password is in the error message"; return; fi

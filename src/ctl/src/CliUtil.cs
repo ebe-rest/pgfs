@@ -34,7 +34,7 @@ public static class CliUtil
 	/// contains <c>://</c>, <c>=</c> or <c>@</c>, so the net is cast wide.
 	/// </summary>
 	private static bool LooksLikeConnection(string arg) {
-		return arg.Contains("://") || arg.Contains('=') || arg.Contains('@');
+		return ConnectionStringMask.LooksLikeConnection(arg);
 	}
 
 	/// <summary>

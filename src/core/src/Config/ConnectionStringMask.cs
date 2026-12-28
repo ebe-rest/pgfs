@@ -50,6 +50,22 @@ public static class ConnectionStringMask
 	}
 
 	/// <summary>
+	/// Whether the value looks like a connection string (the URL form <c>postgresql://…</c> or the key-value form
+	/// <c>Host=…;Password=…</c>). It decides whether a value that arrived **where a connection string does not belong**
+	/// (the name of the settings file, a leftover argument) may appear in an error message or a log. A path to a settings
+	/// file hardly ever contains <c>://</c>, <c>=</c> or <c>@</c>, so the net is cast wide.
+	/// </summary>
+	public static bool LooksLikeConnection(string value) {
+		return value.Contains("://") || value.Contains('=') || value.Contains('@');
+	}
+
+	/// <summary>The value for display. Its content is not shown when it looks like a connection string.</summary>
+	public static string HideIfLooksLikeConnection(string value) {
+		if (LooksLikeConnection(value)) { return "(it looks like a connection string, so its value is not shown)"; }
+		return value;
+	}
+
+	/// <summary>
 	/// The last line of defence when the regular expressions found nothing. When parsing yields a Password, it is
 	/// **normalised (to the kv form)** and hidden. A string that cannot be parsed is returned as it is (so that
 	/// something that is not a connection string is not broken).

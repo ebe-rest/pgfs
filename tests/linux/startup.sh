@@ -309,8 +309,27 @@ test_missing_setting_file_warns() {
 		fail "no warning about the settings file that cannot be found: $(echo "$out" | head -3)"
 		return
 	fi
-	# When it is found there is no warning.
+	# When a connection string is written by mistake where the settings file belongs (the first column of fstab, for
+	# example), its value is shown neither in the warning nor in the param line at start-up.
+	local secret="STARTUPSECRETpw"
+	out=$(timeout 60 "$BIN/mount.pgfs" --setting-file "postgresql://u:$secret@127.0.0.1:1/x" --connection "Host=127.0.0.1;Port=1;Database=x;Username=x;Timeout=2" --retry-max-attempts 1 "$MOUNT_ROOT" 2>&1)
+	unmount_clean
+	if echo "$out" | grep -q "$secret"; then
+		fail "the password of the connection string given as the settings file shows in the output"
+		return
+	fi
+	if ! echo "$out" | grep -q "was not found"; then
+		fail "no warning when a connection string is given as the settings file"
+		return
+	fi
+	# When it is found there is no warning. **That it mounted** is checked too (so that a start-up that failed and
+	# printed nothing does not pass).
 	out=$(mount_capture)
+	if ! wait_mounted; then
+		unmount_clean
+		fail "cannot mount although the settings file is found"
+		return
+	fi
 	unmount_clean
 	if echo "$out" | grep -q "was not found"; then
 		fail "the warning is given although the settings file was found"
